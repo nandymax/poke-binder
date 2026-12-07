@@ -1,0 +1,689 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  SafeAreaView,
+  View,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  Modal,
+  Image,
+  StyleSheet,
+  Platform,
+} from 'react-native';
+import { CARD_SETS, INITIAL_CARDS } from './mockCards';
+import { BinderGrid } from './BinderGrid';
+import { Currency, Language, PokemonCardItem } from './types';
+
+const STORAGE_KEY = 'pokemon_30y_tracker_cards_v1';
+
+const getSetBackgroundStyle = (setId: string) => {
+  if (setId === 'scarlet-violet-151') {
+    return {
+      backgroundColor: '#1E1B4B',
+      ...(Platform.OS === 'web'
+        ? ({
+            backgroundImage:
+              'linear-gradient(160deg, #1E1B4B 0%, #312E81 55%, #4C1D95 100%)',
+          } as any)
+        : {}),
+    };
+  }
+
+  return {
+    backgroundColor: '#0F172A',
+    ...(Platform.OS === 'web'
+      ? ({
+          backgroundImage:
+            'linear-gradient(160deg, #0F172A 0%, #1E3A8A 58%, #3B280C 100%)',
+        } as any)
+      : {}),
+  };
+};
+
+export default function App() {
+  const [cards, setCards] = useState<PokemonCardItem[]>(() => {
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
+      try {
+        const saved = window.localStorage.getItem(STORAGE_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            return parsed;
+          }
+        }
+      } catch {
+        // Fallback para INITIAL_CARDS caso falhe a leitura do storage
+      }
+    }
+    return INITIAL_CARDS;
+  });
+
+  const [selectedSetId, setSelectedSetId] = useState<string>(CARD_SETS[0].id);
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [language, setLanguage] = useState<Language>('pt');
+  const [currency, setCurrency] = useState<Currency>('BRL');
+  const [page, setPage] = useState<number>(0);
+  const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
+
+  const usdToBrlRate = 5.8;
+
+  useEffect(() => {
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
+      try {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(cards));
+      } catch {
+        // Ignora caso exceda limite de armazenamento do navegador
+      }
+    }
+  }, [cards]);
+
+  const currentSet = useMemo(
+    () => CARD_SETS.find((s) => s.id === selectedSetId) ?? CARD_SETS[0],
+    [selectedSetId]
+  );
+
+  const setBgStyle = useMemo(
+    () => getSetBackgroundStyle(currentSet.id),
+    [currentSet.id]
+  );
+
+  const baseSetCards = useMemo(
+    () => cards.filter((c) => c.setId === currentSet.id),
+    [cards, currentSet.id]
+  );
+
+  const filteredSetCards = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    if (!query) return baseSetCards;
+
+    return baseSetCards.filter((card) => {
+      const nameMatch =
+        card.namePt.toLowerCase().includes(query) ||
+        card.nameEn.toLowerCase().includes(query);
+      const codeMatch =
+        card.cardCode.toLowerCase().includes(query) ||
+        card.cardNumber.toLowerCase().includes(query) ||
+        String(card.albumSlot) === query;
+
+      return nameMatch || codeMatch;
+    });
+  }, [baseSetCards, searchQuery]);
+
+  const activeModalCard = useMemo(
+    () => cards.find((c) => c.id === selectedCardId) ?? null,
+    [cards, selectedCardId]
+  );
+
+  const totalPages = Math.max(1, Math.ceil(filteredSetCards.length / 9));
+
+  const ownedCount = useMemo(
+    () => baseSetCards.filter((c) => c.owned).length,
+    [baseSetCards]
+  );
+
+  const ownedValueUsd = useMemo(
+    () =>
+      baseSetCards
+        .filter((c) => c.owned)
+        .reduce((sum, item) => sum + item.priceUsd * Math.max(1, item.quantity), 0),
+    [baseSetCards]
+  );
+
+  const formatMoney = (amountUsd: number) => {
+    if (currency === 'BRL') {
+      return new Intl.NumberFormat('pt-BR', {
+        style: 'currency',
+        currency: 'BRL',
+      }).format(amountUsd * usdToBrlRate);
+    }
+    return new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency: 'USD',
+    }).format(amountUsd);
+  };
+
+  const handleSelectSet = (setId: string) => {
+    setSelectedSetId(setId);
+    setPage(0);
+  };
+
+  const handleSearchChange = (text: string) => {
+    setSearchQuery(text);
+    setPage(0);
+  };
+
+  const handleToggleOwned = (id: string) => {
+    setCards((prev) =>
+      prev.map((item) => {
+        if (item.id !== id) return item;
+        const nextOwned = !item.owned;
+        return {
+          ...item,
+          owned: nextOwned,
+          quantity: nextOwned ? Math.max(1, item.quantity) : 0,
+        };
+      })
+    );
+  };
+
+  const handleChangeQuantity = (id: string, delta: number) => {
+    setCards((prev) =>
+      prev.map((item) => {
+        if (item.id !== id) return item;
+        const nextQty = Math.max(0, item.quantity + delta);
+        return {
+          ...item,
+          owned: nextQty > 0,
+          quantity: nextQty,
+        };
+      })
+    );
+  };
+
+  const handleUploadCardImage = (id: string, newUri: string) => {
+    setCards((prev) =>
+      prev.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              imageUrl: newUri,
+              owned: true,
+              quantity: Math.max(1, item.quantity),
+            }
+          : item
+      )
+    );
+  };
+
+  const handlePickImageWeb = (cardId: string) => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/*';
+    input.onchange = () => {
+      const file = input.files?.[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === 'string') {
+          handleUploadCardImage(cardId, reader.result);
+        }
+      };
+      reader.readAsDataURL(file);
+    };
+    input.click();
+  };
+
+  const handleResetCollection = () => {
+    setCards(INITIAL_CARDS);
+    setPage(0);
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.removeItem(STORAGE_KEY);
+    }
+  };
+
+  const toggleLangAndCurrency = (lang: Language) => {
+    setLanguage(lang);
+    setCurrency(lang === 'pt' ? 'BRL' : 'USD');
+  };
+
+  const setTitle = language === 'pt' ? currentSet.namePt : currentSet.nameEn;
+
+  return (
+    <SafeAreaView style={[styles.container, setBgStyle]}>
+      <Text style={styles.title}>{setTitle}</Text>
+
+      <View style={styles.setSelector}>
+        {CARD_SETS.map((item) => {
+          const active = item.id === currentSet.id;
+          return (
+            <TouchableOpacity
+              key={item.id}
+              style={[styles.setChip, active && styles.setChipActive]}
+              onPress={() => handleSelectSet(item.id)}
+            >
+              <Text style={[styles.setChipText, active && styles.setChipTextActive]}>
+                {language === 'pt' ? item.namePt : item.nameEn}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+
+      <View style={styles.searchBox}>
+        <TextInput
+          style={styles.searchInput}
+          value={searchQuery}
+          onChangeText={handleSearchChange}
+          placeholder={
+            language === 'pt'
+              ? 'Buscar por nome ou número (ex: Pikachu, 021, C 4)...'
+              : 'Search by name or number (e.g. Pikachu, 021, C 4)...'
+          }
+          placeholderTextColor="#6B7280"
+        />
+        {searchQuery.length > 0 && (
+          <TouchableOpacity
+            style={styles.clearBtn}
+            onPress={() => handleSearchChange('')}
+          >
+            <Text style={styles.clearBtnText}>×</Text>
+          </TouchableOpacity>
+        )}
+      </View>
+
+      <View style={styles.controls}>
+        <TouchableOpacity
+          style={styles.btn}
+          onPress={() => toggleLangAndCurrency('pt')}
+        >
+          <Text style={styles.btnText}>PT-BR (R$)</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.btn}
+          onPress={() => toggleLangAndCurrency('en')}
+        >
+          <Text style={styles.btnText}>EN-US ($)</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.resetBtn}
+          onPress={handleResetCollection}
+        >
+          <Text style={styles.btnText}>
+            {language === 'pt' ? 'Resetar' : 'Reset'}
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      <View style={styles.summary}>
+        <Text style={styles.summaryText}>
+          {language === 'pt' ? 'Obtidas' : 'Owned'}: {ownedCount}/{baseSetCards.length}
+        </Text>
+        <Text style={styles.summaryText}>
+          {language === 'pt' ? 'Valor na coleção' : 'Collection value'}:{' '}
+          {formatMoney(ownedValueUsd)}
+        </Text>
+      </View>
+
+      {filteredSetCards.length === 0 ? (
+        <View style={styles.emptyBox}>
+          <Text style={styles.emptyText}>
+            {language === 'pt'
+              ? 'Nenhuma carta encontrada para essa busca.'
+              : 'No cards found for this search.'}
+          </Text>
+        </View>
+      ) : (
+        <BinderGrid
+          cards={filteredSetCards}
+          page={page}
+          language={language}
+          currency={currency}
+          usdToBrlRate={usdToBrlRate}
+          onToggleOwned={handleToggleOwned}
+          onUploadImage={handleUploadCardImage}
+          onSelectCard={(card) => setSelectedCardId(card.id)}
+        />
+      )}
+
+      <View style={styles.pagination}>
+        <TouchableOpacity
+          style={styles.pageBtn}
+          disabled={page === 0}
+          onPress={() => setPage((p) => Math.max(0, p - 1))}
+        >
+          <Text style={styles.btnText}>
+            {'<'} {language === 'pt' ? 'Anterior' : 'Prev'}
+          </Text>
+        </TouchableOpacity>
+
+        <Text style={styles.pageInfo}>
+          {language === 'pt' ? 'Página' : 'Page'} {page + 1} / {totalPages}
+        </Text>
+
+        <TouchableOpacity
+          style={styles.pageBtn}
+          disabled={page >= totalPages - 1}
+          onPress={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+        >
+          <Text style={styles.btnText}>
+            {language === 'pt' ? 'Próxima' : 'Next'} {'>'}
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      <Modal
+        visible={activeModalCard !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setSelectedCardId(null)}
+      >
+        <View style={styles.modalBackdrop}>
+          {activeModalCard && (
+            <View style={styles.modalCard}>
+              <View style={styles.modalHeader}>
+                <Text style={styles.modalTitle} numberOfLines={1}>
+                  {language === 'pt'
+                    ? activeModalCard.namePt
+                    : activeModalCard.nameEn}
+                </Text>
+                <TouchableOpacity
+                  style={styles.modalCloseBtn}
+                  onPress={() => setSelectedCardId(null)}
+                >
+                  <Text style={styles.modalCloseText}>✕</Text>
+                </TouchableOpacity>
+              </View>
+
+              <Image
+                source={{ uri: activeModalCard.imageUrl }}
+                style={styles.modalImage}
+                resizeMode="contain"
+              />
+
+              <View style={styles.detailsBox}>
+                <Text style={styles.detailLine}>
+                  <Text style={styles.detailLabel}>
+                    {language === 'pt' ? 'Posição no álbum: ' : 'Binder slot: '}
+                  </Text>
+                  #{activeModalCard.albumSlot}
+                </Text>
+
+                <Text style={styles.detailLine}>
+                  <Text style={styles.detailLabel}>
+                    {language === 'pt' ? 'Numeração: ' : 'Card number: '}
+                  </Text>
+                  {activeModalCard.cardNumber}
+                </Text>
+
+                <Text style={styles.detailLine}>
+                  <Text style={styles.detailLabel}>
+                    {language === 'pt' ? 'Valor unitário: ' : 'Unit value: '}
+                  </Text>
+                  {formatMoney(activeModalCard.priceUsd)}
+                </Text>
+
+                <Text style={styles.detailLine}>
+                  <Text style={styles.detailLabel}>Status: </Text>
+                  {activeModalCard.owned
+                    ? language === 'pt'
+                      ? `Na coleção (${activeModalCard.quantity}x)`
+                      : `Owned (${activeModalCard.quantity}x)`
+                    : language === 'pt'
+                    ? 'Faltando'
+                    : 'Missing'}
+                </Text>
+              </View>
+
+              <View style={styles.qtyRow}>
+                <TouchableOpacity
+                  style={styles.qtyBtn}
+                  onPress={() => handleChangeQuantity(activeModalCard.id, -1)}
+                >
+                  <Text style={styles.qtyBtnText}>-</Text>
+                </TouchableOpacity>
+
+                <Text style={styles.qtyValue}>
+                  {language === 'pt' ? 'Cópias' : 'Copies'}: {activeModalCard.quantity}
+                </Text>
+
+                <TouchableOpacity
+                  style={styles.qtyBtn}
+                  onPress={() => handleChangeQuantity(activeModalCard.id, 1)}
+                >
+                  <Text style={styles.qtyBtnText}>+</Text>
+                </TouchableOpacity>
+              </View>
+
+              <View style={styles.modalActions}>
+                <TouchableOpacity
+                  style={[
+                    styles.modalMainBtn,
+                    activeModalCard.owned
+                      ? styles.modalOwnedBtn
+                      : styles.modalMissingBtn,
+                  ]}
+                  onPress={() => handleToggleOwned(activeModalCard.id)}
+                >
+                  <Text style={styles.btnText}>
+                    {activeModalCard.owned
+                      ? language === 'pt'
+                        ? '✓ Tenho (Desmarcar)'
+                        : '✓ Owned (Unmark)'
+                      : language === 'pt'
+                      ? '+ Marcar como Tenho'
+                      : '+ Mark as Owned'}
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.modalPhotoBtn}
+                  onPress={() => handlePickImageWeb(activeModalCard.id)}
+                >
+                  <Text style={styles.btnText}>
+                    {language === 'pt' ? 'Trocar Foto' : 'Upload Photo'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          )}
+        </View>
+      </Modal>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, padding: 14 },
+  title: { fontSize: 20, fontWeight: 'bold', marginBottom: 8, color: '#FFFFFF' },
+  setSelector: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10 },
+  setChip: {
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 16,
+    backgroundColor: 'rgba(243, 244, 246, 0.92)',
+    borderWidth: 1,
+    borderColor: '#D1D5DB',
+  },
+  setChipActive: {
+    backgroundColor: '#0F766E',
+    borderColor: '#14B8A6',
+  },
+  setChipText: { fontSize: 12, fontWeight: '600', color: '#1F2937' },
+  setChipTextActive: { color: '#FFFFFF' },
+  searchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#D1D5DB',
+    borderRadius: 8,
+    backgroundColor: 'rgba(255, 255, 255, 0.95)',
+    paddingHorizontal: 10,
+    marginBottom: 10,
+  },
+  searchInput: {
+    flex: 1,
+    paddingVertical: 8,
+    fontSize: 13,
+    color: '#111827',
+  },
+  clearBtn: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  clearBtnText: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: '#6B7280',
+  },
+  controls: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10 },
+  btn: {
+    backgroundColor: '#1D4ED8',
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 6,
+  },
+  resetBtn: {
+    backgroundColor: '#4B5563',
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 6,
+  },
+  btnText: { color: '#FFFFFF', fontWeight: '600', fontSize: 13 },
+  summary: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    backgroundColor: 'rgba(255, 255, 255, 0.94)',
+    padding: 10,
+    borderRadius: 8,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+  },
+  summaryText: { fontSize: 12, fontWeight: '700', color: '#111827' },
+  emptyBox: {
+    padding: 24,
+    borderRadius: 8,
+    backgroundColor: 'rgba(255, 255, 255, 0.94)',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    alignItems: 'center',
+  },
+  emptyText: {
+    fontSize: 13,
+    color: '#111827',
+    fontWeight: '600',
+  },
+  pagination: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 16,
+  },
+  pageBtn: {
+    backgroundColor: '#1F2937',
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.25)',
+  },
+  pageInfo: { fontWeight: '700', color: '#FFFFFF' },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.72)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 18,
+  },
+  modalCard: {
+    width: '100%',
+    maxWidth: 360,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  modalTitle: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: '#111827',
+    flex: 1,
+    paddingRight: 8,
+  },
+  modalCloseBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: '#F3F4F6',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalCloseText: {
+    fontSize: 15,
+    fontWeight: 'bold',
+    color: '#374151',
+  },
+  modalImage: {
+    width: '100%',
+    height: 230,
+    borderRadius: 10,
+    backgroundColor: '#F9FAFB',
+    marginBottom: 12,
+  },
+  detailsBox: {
+    backgroundColor: '#F9FAFB',
+    borderRadius: 8,
+    padding: 10,
+    marginBottom: 12,
+    gap: 4,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+  },
+  detailLine: {
+    fontSize: 13,
+    color: '#1F2937',
+  },
+  detailLabel: {
+    fontWeight: '700',
+    color: '#111827',
+  },
+  qtyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 16,
+    marginBottom: 12,
+  },
+  qtyBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 8,
+    backgroundColor: '#E5E7EB',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  qtyBtnText: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: '#111827',
+  },
+  qtyValue: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#111827',
+  },
+  modalActions: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  modalMainBtn: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  modalOwnedBtn: {
+    backgroundColor: '#059669',
+  },
+  modalMissingBtn: {
+    backgroundColor: '#0F766E',
+  },
+  modalPhotoBtn: {
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    backgroundColor: '#1D4ED8',
+    alignItems: 'center',
+  },
+});
