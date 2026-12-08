@@ -230,7 +230,7 @@ export default function App() {
       {/* Cabeçalho com o Logo Poké Binder */}
       <View style={styles.headerLogoContainer}>
         <Image
-          source={require('./assets/poke-binder-logo.png')}
+          source={require('./assets/poke-binder-logo.jpeg')}
           style={styles.headerLogo}
           resizeMode="contain"
         />
