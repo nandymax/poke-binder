@@ -550,21 +550,18 @@ export default function App() {
 const styles = StyleSheet.create({
   container: { flex: 1, padding: 14 },
   headerLogoContainer: {
-    alignItems: 'center',
-    justifyContent: 'center',
+    width: '100%',
     backgroundColor: '#000000',
     borderRadius: 12,
-    paddingVertical: 6,
-    paddingHorizontal: 12,
+    overflow: 'hidden',
     marginBottom: 10,
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.15)',
   },
   headerLogo: {
     width: '100%',
-    height: 95,
+    height: 110,
   },
-
   // Estilo do Seletor em Lista (Dropdown)
   dropdownTrigger: {
     flexDirection: 'row',
