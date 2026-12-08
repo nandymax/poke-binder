@@ -265,7 +265,6 @@ export default function App() {
           currency={currency}
           usdToBrlRate={DEFAULT_USD_TO_BRL}
           onToggleOwned={handleToggleOwned}
-          onUpdateCardPhoto={handleSaveRecordedCard}
         />
       </ScrollView>
 
