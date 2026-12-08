@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { CARD_SETS, INITIAL_CARDS } from './mockCards';
 import { BinderGrid } from './BinderGrid';
+import { RecordBinderModal } from './RecordBinderModal';
 import { Currency, Language, PokemonCardItem } from './types';
 
 const STORAGE_KEY = 'pokemon_30y_tracker_cards_v1';
@@ -61,6 +62,7 @@ export default function App() {
 
   const [selectedSetId, setSelectedSetId] = useState<string>(CARD_SETS[0].id);
   const [isSetPickerOpen, setIsSetPickerOpen] = useState<boolean>(false);
+  const [isRecordModalOpen, setIsRecordModalOpen] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [language, setLanguage] = useState<Language>('pt');
   const [currency, setCurrency] = useState<Currency>('BRL');
@@ -198,6 +200,20 @@ export default function App() {
     );
   };
 
+  const handleSaveRecordedCard = (cardId: string, capturedImageUri?: string) => {
+    setCards((prev) =>
+      prev.map((item) => {
+        if (item.id !== cardId) return item;
+        return {
+          ...item,
+          owned: true,
+          quantity: Math.max(1, item.quantity + 1),
+          imageUrl: capturedImageUri ?? item.imageUrl,
+        };
+      })
+    );
+  };
+
   const handlePickImageWeb = (cardId: string) => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') return;
     const input = document.createElement('input');
@@ -230,7 +246,7 @@ export default function App() {
       {/* Cabeçalho com o Logo Poké Binder */}
       <View style={styles.headerLogoContainer}>
         <Image
-          source={require('./assets/poke-binder-header.jpeg')}
+          source={require('./assets/poke-binder-logo.png')}
           style={styles.headerLogo}
           resizeMode="contain"
         />
@@ -286,6 +302,15 @@ export default function App() {
           onPress={() => toggleLangAndCurrency('en')}
         >
           <Text style={styles.btnText}>EN-US ($)</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[styles.btn, { backgroundColor: '#DC2626' }]}
+          onPress={() => setIsRecordModalOpen(true)}
+        >
+          <Text style={styles.btnText}>
+            ● {language === 'pt' ? 'Gravar Carta' : 'Record Card'}
+          </Text>
         </TouchableOpacity>
       </View>
 
@@ -345,6 +370,17 @@ export default function App() {
           </Text>
         </TouchableOpacity>
       </View>
+
+      {/* Modal de Gravação com HUD de Valor e Salvamento Automático */}
+      <RecordBinderModal
+        visible={isRecordModalOpen}
+        cards={baseSetCards}
+        language={language}
+        currency={currency}
+        usdToBrlRate={usdToBrlRate}
+        onClose={() => setIsRecordModalOpen(false)}
+        onSaveCardToAlbum={handleSaveRecordedCard}
+      />
 
       {/* Modal com a Lista de Coleções */}
       <Modal
