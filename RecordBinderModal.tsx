@@ -10,6 +10,7 @@ import {
   StyleSheet,
   Platform,
 } from 'react-native';
+import { createWorker } from 'tesseract.js';
 import { Currency, Language, PokemonCardItem } from './types';
 
 interface RecordBinderModalProps {
@@ -23,6 +24,67 @@ interface RecordBinderModalProps {
   onSaveCardToAlbum: (cardId: string, capturedImageUri?: string) => void;
 }
 
+const normalizeText = (value: string) =>
+  value
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9/\s-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const matchCardFromOcrText = (
+  ocrRawText: string,
+  cards: PokemonCardItem[]
+): PokemonCardItem | null => {
+  const cleanText = normalizeText(ocrRawText);
+  if (!cleanText || cleanText.length < 2) return null;
+
+  let bestCard: PokemonCardItem | null = null;
+  let bestScore = 0;
+
+  for (const card of cards) {
+    let score = 0;
+    const namePt = normalizeText(card.namePt);
+    const nameEn = normalizeText(card.nameEn);
+    const cardNumber = normalizeText(card.cardNumber);
+    const numberPrefix = cardNumber.split('/')[0]?.trim();
+
+    if (cardNumber && cleanText.includes(cardNumber)) {
+      score += 100;
+    } else if (numberPrefix && numberPrefix.length >= 2) {
+      const numRegex = new RegExp(`\\b0*${numberPrefix.replace(/^0+/, '')}\\b`, 'i');
+      if (numRegex.test(cleanText)) {
+        score += 45;
+      }
+    }
+
+    if (namePt.length >= 3 && cleanText.includes(namePt)) {
+      score += 75;
+    }
+    if (nameEn.length >= 3 && cleanText.includes(nameEn)) {
+      score += 75;
+    }
+
+    const wordsPt = namePt.split(' ').filter((w) => w.length >= 4);
+    for (const w of wordsPt) {
+      if (cleanText.includes(w)) score += 20;
+    }
+
+    const wordsEn = nameEn.split(' ').filter((w) => w.length >= 4);
+    for (const w of wordsEn) {
+      if (cleanText.includes(w)) score += 20;
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestCard = card;
+    }
+  }
+
+  return bestScore >= 40 ? bestCard : null;
+};
+
 export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
   visible,
   cards,
@@ -34,33 +96,30 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
   onSaveCardToAlbum,
 }) => {
   const [query, setQuery] = useState('');
-  const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
+  const [detectedCardId, setDetectedCardId] = useState<string | null>(null);
   const [isRecording, setIsRecording] = useState(false);
+  const [isScanning, setIsScanning] = useState(false);
   const [secondsElapsed, setSecondsElapsed] = useState(0);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [cameraActive, setCameraActive] = useState(false);
-  const [lastSavedNotice, setLastSavedNotice] = useState<string | null>(null);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [recordedVideoUrl, setRecordedVideoUrl] = useState<string | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
-  const activeCardRef = useRef<PokemonCardItem | null>(null);
   const autoSaveRef = useRef<boolean>(autoSaveOnStop);
+  const ocrWorkerRef = useRef<Awaited<ReturnType<typeof createWorker>> | null>(null);
 
   useEffect(() => {
     autoSaveRef.current = autoSaveOnStop;
   }, [autoSaveOnStop]);
 
   const activeCard = useMemo(
-    () => (selectedCardId ? cards.find((c) => c.id === selectedCardId) ?? null : null),
-    [cards, selectedCardId]
+    () => (detectedCardId ? cards.find((c) => c.id === detectedCardId) ?? null : null),
+    [cards, detectedCardId]
   );
-
-  useEffect(() => {
-    activeCardRef.current = activeCard;
-  }, [activeCard]);
 
   const filteredCards = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -89,6 +148,13 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
     }).format(amountUsd);
   };
 
+  const getOcrWorker = async () => {
+    if (ocrWorkerRef.current) return ocrWorkerRef.current;
+    const worker = await createWorker('eng+por');
+    ocrWorkerRef.current = worker;
+    return worker;
+  };
+
   const stopCameraStream = () => {
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((track) => track.stop());
@@ -106,8 +172,8 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
     ) {
       setCameraError(
         language === 'pt'
-          ? 'Câmara ao vivo disponível em navegadores compatíveis; podes usar a seleção rápida abaixo.'
-          : 'Live camera requires a supported browser; use quick card selection below.'
+          ? 'Câmera ao vivo não disponível neste ambiente; use a busca/lista abaixo se precisar.'
+          : 'Live camera unavailable in this environment; use search/list below if needed.'
       );
       return;
     }
@@ -129,17 +195,17 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
     } catch {
       setCameraError(
         language === 'pt'
-          ? 'Não foi possível aceder à câmara. Podes gravar/capturar no modo rápido mesmo assim.'
-          : 'Could not access camera. You can still use quick capture mode.'
+          ? 'Não foi possível acessar a câmera. Verifique a permissão no navegador.'
+          : 'Could not access camera. Check browser camera permissions.'
       );
     }
   };
 
   useEffect(() => {
     if (visible) {
-      setSelectedCardId(null);
+      setDetectedCardId(null);
       setQuery('');
-      setLastSavedNotice(null);
+      setStatusNotice(null);
       setRecordedVideoUrl(null);
       startCameraWeb();
     } else {
@@ -155,6 +221,15 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
+
+  useEffect(() => {
+    return () => {
+      if (ocrWorkerRef.current) {
+        ocrWorkerRef.current.terminate().catch(() => {});
+        ocrWorkerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!isRecording) return;
@@ -178,7 +253,7 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
     if (!videoEl.videoWidth || !videoEl.videoHeight) return undefined;
 
     const canvas = document.createElement('canvas');
-    const maxWidth = 480;
+    const maxWidth = 720;
     const scale = Math.min(1, maxWidth / videoEl.videoWidth);
     canvas.width = Math.round(videoEl.videoWidth * scale);
     canvas.height = Math.round(videoEl.videoHeight * scale);
@@ -187,42 +262,71 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
     if (!ctx) return undefined;
 
     ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL('image/jpeg', 0.72);
+    return canvas.toDataURL('image/jpeg', 0.8);
   };
 
-  const saveCardNow = (targetCard: PokemonCardItem | null) => {
-    if (!targetCard) {
-      setLastSavedNotice(
+  const identifyAndSaveFromCamera = async () => {
+    if (isScanning) return;
+    const frameUri = captureFrameDataUrl();
+
+    if (!frameUri || Platform.OS !== 'web') {
+      setStatusNotice(
         language === 'pt'
-          ? 'Toque em uma carta da lista abaixo para selecionar antes de salvar.'
-          : 'Tap a card in the list below to select before saving.'
+          ? 'Sem frame da câmera disponível para leitura automática.'
+          : 'No camera frame available for automatic recognition.'
       );
       return;
     }
 
-    const frameUri = captureFrameDataUrl();
-    onSaveCardToAlbum(targetCard.id, frameUri);
-
-    const cardName = language === 'pt' ? targetCard.namePt : targetCard.nameEn;
-    setLastSavedNotice(
+    setIsScanning(true);
+    setStatusNotice(
       language === 'pt'
-        ? `Salvo automaticamente no álbum: ${cardName} (${formatMoney(targetCard.priceUsd)})`
-        : `Auto-saved to binder: ${cardName} (${formatMoney(targetCard.priceUsd)})`
+        ? 'Lendo carta na câmera...'
+        : 'Scanning card from camera...'
     );
+
+    try {
+      const worker = await getOcrWorker();
+      const result = await worker.recognize(frameUri);
+      const recognizedText = result?.data?.text ?? '';
+      const matched = matchCardFromOcrText(recognizedText, cards);
+
+      if (!matched) {
+        setStatusNotice(
+          language === 'pt'
+            ? 'Carta não identificada com clareza. Aproxime a carta/número ou toque na lista abaixo.'
+            : 'Card not clearly recognized. Move card/number closer or tap the list below.'
+        );
+        return;
+      }
+
+      setDetectedCardId(matched.id);
+      onSaveCardToAlbum(matched.id, frameUri);
+
+      const cardName = language === 'pt' ? matched.namePt : matched.nameEn;
+      setStatusNotice(
+        language === 'pt'
+          ? `Identificada e salva: ${cardName} (${formatMoney(matched.priceUsd)})`
+          : `Identified & saved: ${cardName} (${formatMoney(matched.priceUsd)})`
+      );
+    } catch {
+      setStatusNotice(
+        language === 'pt'
+          ? 'Falha na leitura automática da imagem.'
+          : 'Automatic image recognition failed.'
+      );
+    } finally {
+      setIsScanning(false);
+    }
   };
 
   const startRecording = () => {
-    if (!activeCard) {
-      setLastSavedNotice(
-        language === 'pt'
-          ? 'Escolha primeiro uma carta na lista abaixo para iniciar a gravação.'
-          : 'Pick a card from the list below first to start recording.'
-      );
-      return;
-    }
-
     setRecordedVideoUrl(null);
-    setLastSavedNotice(null);
+    setStatusNotice(
+      language === 'pt'
+        ? 'Gravando... ao parar, a câmera tentará identificar e salvar.'
+        : 'Recording... on stop, camera will identify and save.'
+    );
     setSecondsElapsed(0);
     setIsRecording(true);
 
@@ -246,7 +350,7 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
         recorder.start();
         recorderRef.current = recorder;
       } catch {
-        // Mantém o cronómetro ativo mesmo se o codec não iniciar
+        // Mantém cronômetro ativo mesmo sem MediaRecorder
       }
     }
   };
@@ -262,12 +366,20 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
     }
 
     if (shouldAutoSave) {
-      saveCardNow(activeCardRef.current);
+      void identifyAndSaveFromCamera();
     }
   };
 
-  const handleCaptureAndSave = () => {
-    saveCardNow(activeCard);
+  const handleManualPickFallback = (card: PokemonCardItem) => {
+    const frameUri = captureFrameDataUrl();
+    setDetectedCardId(card.id);
+    onSaveCardToAlbum(card.id, frameUri);
+    const cardName = language === 'pt' ? card.namePt : card.nameEn;
+    setStatusNotice(
+      language === 'pt'
+        ? `Salva no álbum: ${cardName} (${formatMoney(card.priceUsd)})`
+        : `Saved to binder: ${cardName} (${formatMoney(card.priceUsd)})`
+    );
   };
 
   const formatTimer = (totalSec: number) => {
@@ -275,8 +387,6 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
     const secs = String(totalSec % 60).padStart(2, '0');
     return `${mins}:${secs}`;
   };
-
-  const canAct = Boolean(activeCard);
 
   return (
     <Modal
@@ -290,15 +400,14 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
           <View style={styles.header}>
             <Text style={styles.title}>
               {language === 'pt'
-                ? 'Gravar & Salvar no Álbum'
-                : 'Record & Auto-Save'}
+                ? 'Gravar & Identificar Carta'
+                : 'Record & Auto-Identify'}
             </Text>
             <TouchableOpacity style={styles.closeBtn} onPress={onClose}>
               <Text style={styles.closeText}>✕</Text>
             </TouchableOpacity>
           </View>
 
-          {/* Área de Câmera + HUD com valor aproximado */}
           <View style={styles.previewBox}>
             {Platform.OS === 'web' && cameraActive ? (
               <video
@@ -327,17 +436,20 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
               />
             ) : null}
 
-            {/* HUD superior: REC + Valor aproximado da carta */}
             <View style={styles.hudTop}>
               <View style={styles.recBadge}>
                 <View
                   style={[
                     styles.recDot,
-                    { backgroundColor: isRecording ? '#EF4444' : '#9CA3AF' },
+                    { backgroundColor: isRecording ? '#EF4444' : '#22C55E' },
                   ]}
                 />
                 <Text style={styles.recText}>
-                  {isRecording ? `REC ${formatTimer(secondsElapsed)}` : 'PRONTO'}
+                  {isRecording
+                    ? `REC ${formatTimer(secondsElapsed)}`
+                    : isScanning
+                    ? 'LENDO...'
+                    : 'AUTO CAM'}
                 </Text>
               </View>
 
@@ -349,13 +461,12 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
                   {activeCard
                     ? formatMoney(activeCard.priceUsd)
                     : language === 'pt'
-                    ? 'Selecione abaixo'
-                    : 'Select below'}
+                    ? 'Aponte a carta'
+                    : 'Point card'}
                 </Text>
               </View>
             </View>
 
-            {/* HUD inferior: Nome e número da carta em foco */}
             <View style={styles.hudBottom}>
               <Text style={styles.hudCardName} numberOfLines={1}>
                 {activeCard
@@ -363,8 +474,8 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
                     ? activeCard.namePt
                     : activeCard.nameEn
                   : language === 'pt'
-                  ? 'Toque em uma carta abaixo para liberar gravação'
-                  : 'Tap a card below to enable recording'}
+                  ? 'Mostre a carta na câmera e grave ou capture'
+                  : 'Show card to camera and record or capture'}
               </Text>
               {activeCard && (
                 <Text style={styles.hudCardMeta}>
@@ -376,17 +487,17 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
 
           {cameraError && <Text style={styles.errorText}>{cameraError}</Text>}
 
-          {lastSavedNotice && (
+          {statusNotice && (
             <View style={styles.savedBanner}>
-              <Text style={styles.savedBannerText}>{lastSavedNotice}</Text>
+              <Text style={styles.savedBannerText}>{statusNotice}</Text>
             </View>
           )}
 
-          {/* Controles de gravação e salvamento automático */}
           <View style={styles.recordControls}>
             {!isRecording ? (
               <TouchableOpacity
-                style={[styles.recordBtn, !canAct && styles.disabledBtn]}
+                style={styles.recordBtn}
+                disabled={isScanning}
                 onPress={startRecording}
               >
                 <Text style={styles.btnText}>
@@ -399,17 +510,24 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
                 onPress={() => stopRecording(true)}
               >
                 <Text style={styles.btnText}>
-                  ■ {language === 'pt' ? 'Parar & Salvar' : 'Stop & Save'}
+                  ■ {language === 'pt' ? 'Parar & Identificar' : 'Stop & Scan'}
                 </Text>
               </TouchableOpacity>
             )}
 
             <TouchableOpacity
-              style={[styles.saveNowBtn, !canAct && styles.disabledBtn]}
-              onPress={handleCaptureAndSave}
+              style={styles.saveNowBtn}
+              disabled={isScanning}
+              onPress={() => void identifyAndSaveFromCamera()}
             >
               <Text style={styles.btnText}>
-                {language === 'pt' ? 'Capturar & Salvar' : 'Capture & Save'}
+                {isScanning
+                  ? language === 'pt'
+                    ? 'Lendo...'
+                    : 'Scanning...'
+                  : language === 'pt'
+                  ? 'Identificar & Salvar'
+                  : 'Scan & Save'}
               </Text>
             </TouchableOpacity>
           </View>
@@ -429,15 +547,20 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
             </View>
           )}
 
-          {/* Seleção explícita da carta para atualizar o valor no HUD */}
+          <Text style={styles.fallbackHint}>
+            {language === 'pt'
+              ? 'Atalho manual (caso a câmera não leia o texto):'
+              : 'Manual fallback (if camera text is unreadable):'}
+          </Text>
+
           <TextInput
             style={styles.searchInput}
             value={query}
             onChangeText={setQuery}
             placeholder={
               language === 'pt'
-                ? 'Buscar carta correta (nome ou nº)...'
-                : 'Search matching card (name or #)...'
+                ? 'Buscar carta (nome ou nº)...'
+                : 'Search card (name or #)...'
             }
             placeholderTextColor="#6B7280"
           />
@@ -449,7 +572,7 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
                 <TouchableOpacity
                   key={item.id}
                   style={[styles.cardOption, selected && styles.cardOptionActive]}
-                  onPress={() => setSelectedCardId(item.id)}
+                  onPress={() => handleManualPickFallback(item)}
                 >
                   <Text style={styles.cardOptionName} numberOfLines={1}>
                     #{item.albumSlot} {language === 'pt' ? item.namePt : item.nameEn}
@@ -625,9 +748,6 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     alignItems: 'center',
   },
-  disabledBtn: {
-    opacity: 0.45,
-  },
   btnText: {
     color: '#FFFFFF',
     fontWeight: '700',
@@ -647,6 +767,12 @@ const styles = StyleSheet.create({
     color: '#1E3A8A',
     fontWeight: '600',
   },
+  fallbackHint: {
+    fontSize: 11,
+    color: '#4B5563',
+    marginBottom: 4,
+    fontWeight: '600',
+  },
   searchInput: {
     borderWidth: 1,
     borderColor: '#D1D5DB',
@@ -658,7 +784,7 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   cardList: {
-    maxHeight: 140,
+    maxHeight: 130,
   },
   cardOption: {
     flexDirection: 'row',
