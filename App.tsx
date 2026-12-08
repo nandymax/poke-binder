@@ -218,14 +218,6 @@ export default function App() {
     input.click();
   };
 
-  const handleResetCollection = () => {
-    setCards(INITIAL_CARDS);
-    setPage(0);
-    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.removeItem(STORAGE_KEY);
-    }
-  };
-
   const toggleLangAndCurrency = (lang: Language) => {
     setLanguage(lang);
     setCurrency(lang === 'pt' ? 'BRL' : 'USD');
@@ -238,7 +230,7 @@ export default function App() {
       {/* Cabeçalho com o Logo Poké Binder */}
       <View style={styles.headerLogoContainer}>
         <Image
-          source={require('./assets/poke-binder-header.jpeg')}
+          source={require('./assets/poke-binder-logo.png')}
           style={styles.headerLogo}
           resizeMode="contain"
         />
@@ -294,15 +286,6 @@ export default function App() {
           onPress={() => toggleLangAndCurrency('en')}
         >
           <Text style={styles.btnText}>EN-US ($)</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.resetBtn}
-          onPress={handleResetCollection}
-        >
-          <Text style={styles.btnText}>
-            {language === 'pt' ? 'Resetar' : 'Reset'}
-          </Text>
         </TouchableOpacity>
       </View>
 
@@ -550,18 +533,21 @@ export default function App() {
 const styles = StyleSheet.create({
   container: { flex: 1, padding: 14 },
   headerLogoContainer: {
-    width: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
     backgroundColor: '#000000',
     borderRadius: 12,
-    overflow: 'hidden',
+    paddingVertical: 6,
+    paddingHorizontal: 12,
     marginBottom: 10,
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.15)',
   },
   headerLogo: {
     width: '100%',
-    height: 110,
+    height: 95,
   },
+
   // Estilo do Seletor em Lista (Dropdown)
   dropdownTrigger: {
     flexDirection: 'row',
@@ -622,12 +608,6 @@ const styles = StyleSheet.create({
   controls: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10 },
   btn: {
     backgroundColor: '#1D4ED8',
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: 6,
-  },
-  resetBtn: {
-    backgroundColor: '#4B5563',
     paddingVertical: 8,
     paddingHorizontal: 12,
     borderRadius: 6,
