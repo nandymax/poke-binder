@@ -194,8 +194,8 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
     if (!targetCard) {
       setLastSavedNotice(
         language === 'pt'
-          ? 'Seleciona primeiro a carta correta na lista antes de salvar.'
-          : 'Select the matching card from the list first before saving.'
+          ? 'Toque em uma carta da lista abaixo para selecionar antes de salvar.'
+          : 'Tap a card in the list below to select before saving.'
       );
       return;
     }
@@ -215,8 +215,8 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
     if (!activeCard) {
       setLastSavedNotice(
         language === 'pt'
-          ? 'Seleciona primeiro a carta na lista para exibir o valor e gravar.'
-          : 'Select a card from the list first to show its value and record.'
+          ? 'Escolha primeiro uma carta na lista abaixo para iniciar a gravação.'
+          : 'Pick a card from the list below first to start recording.'
       );
       return;
     }
@@ -276,6 +276,8 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
     return `${mins}:${secs}`;
   };
 
+  const canAct = Boolean(activeCard);
+
   return (
     <Modal
       visible={visible}
@@ -307,9 +309,13 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
                 playsInline
                 style={
                   {
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
                     width: '100%',
                     height: '100%',
                     objectFit: 'cover',
+                    zIndex: 0,
                   } as any
                 }
               />
@@ -343,8 +349,8 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
                   {activeCard
                     ? formatMoney(activeCard.priceUsd)
                     : language === 'pt'
-                    ? 'Escolha a carta'
-                    : 'Pick a card'}
+                    ? 'Selecione abaixo'
+                    : 'Select below'}
                 </Text>
               </View>
             </View>
@@ -357,8 +363,8 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
                     ? activeCard.namePt
                     : activeCard.nameEn
                   : language === 'pt'
-                  ? 'Nenhuma carta selecionada — toque abaixo para escolher'
-                  : 'No card selected — tap below to choose'}
+                  ? 'Toque em uma carta abaixo para liberar gravação'
+                  : 'Tap a card below to enable recording'}
               </Text>
               {activeCard && (
                 <Text style={styles.hudCardMeta}>
@@ -380,11 +386,7 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
           <View style={styles.recordControls}>
             {!isRecording ? (
               <TouchableOpacity
-                style={[
-                  styles.recordBtn,
-                  !activeCard && styles.disabledBtn,
-                ]}
-                disabled={!activeCard}
+                style={[styles.recordBtn, !canAct && styles.disabledBtn]}
                 onPress={startRecording}
               >
                 <Text style={styles.btnText}>
@@ -403,17 +405,11 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
             )}
 
             <TouchableOpacity
-              style={[
-                styles.saveNowBtn,
-                !activeCard && styles.disabledBtn,
-              ]}
-              disabled={!activeCard}
+              style={[styles.saveNowBtn, !canAct && styles.disabledBtn]}
               onPress={handleCaptureAndSave}
             >
               <Text style={styles.btnText}>
-                {language === 'pt'
-                  ? 'Capturar & Salvar'
-                  : 'Capture & Save'}
+                {language === 'pt' ? 'Capturar & Salvar' : 'Capture & Save'}
               </Text>
             </TouchableOpacity>
           </View>
