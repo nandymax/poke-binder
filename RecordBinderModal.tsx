@@ -34,9 +34,7 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
   onSaveCardToAlbum,
 }) => {
   const [query, setQuery] = useState('');
-  const [selectedCardId, setSelectedCardId] = useState<string | null>(
-    cards[0]?.id ?? null
-  );
+  const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [isRecording, setIsRecording] = useState(false);
   const [secondsElapsed, setSecondsElapsed] = useState(0);
   const [cameraError, setCameraError] = useState<string | null>(null);
@@ -55,14 +53,8 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
     autoSaveRef.current = autoSaveOnStop;
   }, [autoSaveOnStop]);
 
-  useEffect(() => {
-    if (!selectedCardId && cards.length > 0) {
-      setSelectedCardId(cards[0].id);
-    }
-  }, [cards, selectedCardId]);
-
   const activeCard = useMemo(
-    () => cards.find((c) => c.id === selectedCardId) ?? cards[0] ?? null,
+    () => (selectedCardId ? cards.find((c) => c.id === selectedCardId) ?? null : null),
     [cards, selectedCardId]
   );
 
@@ -145,6 +137,8 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
 
   useEffect(() => {
     if (visible) {
+      setSelectedCardId(null);
+      setQuery('');
       setLastSavedNotice(null);
       setRecordedVideoUrl(null);
       startCameraWeb();
@@ -197,7 +191,15 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
   };
 
   const saveCardNow = (targetCard: PokemonCardItem | null) => {
-    if (!targetCard) return;
+    if (!targetCard) {
+      setLastSavedNotice(
+        language === 'pt'
+          ? 'Seleciona primeiro a carta correta na lista antes de salvar.'
+          : 'Select the matching card from the list first before saving.'
+      );
+      return;
+    }
+
     const frameUri = captureFrameDataUrl();
     onSaveCardToAlbum(targetCard.id, frameUri);
 
@@ -210,6 +212,15 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
   };
 
   const startRecording = () => {
+    if (!activeCard) {
+      setLastSavedNotice(
+        language === 'pt'
+          ? 'Seleciona primeiro a carta na lista para exibir o valor e gravar.'
+          : 'Select a card from the list first to show its value and record.'
+      );
+      return;
+    }
+
     setRecordedVideoUrl(null);
     setLastSavedNotice(null);
     setSecondsElapsed(0);
@@ -324,36 +335,44 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
                 </Text>
               </View>
 
-              {activeCard && (
-                <View style={styles.priceHud}>
-                  <Text style={styles.priceHudLabel}>
-                    {language === 'pt' ? 'Valor aprox.' : 'Est. value'}
-                  </Text>
-                  <Text style={styles.priceHudValue}>
-                    {formatMoney(activeCard.priceUsd)}
-                  </Text>
-                </View>
-              )}
+              <View style={styles.priceHud}>
+                <Text style={styles.priceHudLabel}>
+                  {language === 'pt' ? 'Valor aprox.' : 'Est. value'}
+                </Text>
+                <Text style={styles.priceHudValue}>
+                  {activeCard
+                    ? formatMoney(activeCard.priceUsd)
+                    : language === 'pt'
+                    ? 'Escolha a carta'
+                    : 'Pick a card'}
+                </Text>
+              </View>
             </View>
 
             {/* HUD inferior: Nome e número da carta em foco */}
-            {activeCard && (
-              <View style={styles.hudBottom}>
-                <Text style={styles.hudCardName} numberOfLines={1}>
-                  {language === 'pt' ? activeCard.namePt : activeCard.nameEn}
-                </Text>
+            <View style={styles.hudBottom}>
+              <Text style={styles.hudCardName} numberOfLines={1}>
+                {activeCard
+                  ? language === 'pt'
+                    ? activeCard.namePt
+                    : activeCard.nameEn
+                  : language === 'pt'
+                  ? 'Nenhuma carta selecionada — toque abaixo para escolher'
+                  : 'No card selected — tap below to choose'}
+              </Text>
+              {activeCard && (
                 <Text style={styles.hudCardMeta}>
                   #{activeCard.albumSlot} • {activeCard.cardNumber}
                 </Text>
-              </View>
-            )}
+              )}
+            </View>
           </View>
 
           {cameraError && <Text style={styles.errorText}>{cameraError}</Text>}
 
           {lastSavedNotice && (
             <View style={styles.savedBanner}>
-              <Text style={styles.savedBannerText}>✓ {lastSavedNotice}</Text>
+              <Text style={styles.savedBannerText}>{lastSavedNotice}</Text>
             </View>
           )}
 
@@ -361,7 +380,11 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
           <View style={styles.recordControls}>
             {!isRecording ? (
               <TouchableOpacity
-                style={styles.recordBtn}
+                style={[
+                  styles.recordBtn,
+                  !activeCard && styles.disabledBtn,
+                ]}
+                disabled={!activeCard}
                 onPress={startRecording}
               >
                 <Text style={styles.btnText}>
@@ -380,7 +403,11 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
             )}
 
             <TouchableOpacity
-              style={styles.saveNowBtn}
+              style={[
+                styles.saveNowBtn,
+                !activeCard && styles.disabledBtn,
+              ]}
+              disabled={!activeCard}
               onPress={handleCaptureAndSave}
             >
               <Text style={styles.btnText}>
@@ -406,15 +433,15 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
             </View>
           )}
 
-          {/* Seleção rápida da carta para atualizar o valor no HUD */}
+          {/* Seleção explícita da carta para atualizar o valor no HUD */}
           <TextInput
             style={styles.searchInput}
             value={query}
             onChangeText={setQuery}
             placeholder={
               language === 'pt'
-                ? 'Selecionar carta para o HUD (nome ou nº)...'
-                : 'Select card for HUD (name or #)...'
+                ? 'Buscar carta correta (nome ou nº)...'
+                : 'Search matching card (name or #)...'
             }
             placeholderTextColor="#6B7280"
           />
@@ -485,7 +512,7 @@ const styles = StyleSheet.create({
   },
   previewBox: {
     width: '100%',
-    height: 190,
+    height: 235,
     borderRadius: 10,
     backgroundColor: '#090D16',
     overflow: 'hidden',
@@ -501,15 +528,15 @@ const styles = StyleSheet.create({
   hudTop: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     zIndex: 2,
   },
   recBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(0, 0, 0, 0.72)',
+    backgroundColor: 'rgba(0, 0, 0, 0.78)',
     paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingVertical: 5,
     borderRadius: 6,
     gap: 6,
   },
@@ -524,7 +551,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   priceHud: {
-    backgroundColor: 'rgba(15, 23, 42, 0.88)',
+    backgroundColor: 'rgba(15, 23, 42, 0.9)',
     borderWidth: 1,
     borderColor: '#FBBF24',
     paddingHorizontal: 10,
@@ -539,11 +566,11 @@ const styles = StyleSheet.create({
   },
   priceHudValue: {
     color: '#FFFFFF',
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '800',
   },
   hudBottom: {
-    backgroundColor: 'rgba(0, 0, 0, 0.72)',
+    backgroundColor: 'rgba(0, 0, 0, 0.78)',
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 8,
@@ -601,6 +628,9 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
     borderRadius: 8,
     alignItems: 'center',
+  },
+  disabledBtn: {
+    opacity: 0.45,
   },
   btnText: {
     color: '#FFFFFF',
