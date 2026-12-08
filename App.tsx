@@ -6,6 +6,7 @@ import {
   TextInput,
   TouchableOpacity,
   Modal,
+  FlatList,
   Image,
   StyleSheet,
   Platform,
@@ -59,6 +60,7 @@ export default function App() {
   });
 
   const [selectedSetId, setSelectedSetId] = useState<string>(CARD_SETS[0].id);
+  const [isSetPickerOpen, setIsSetPickerOpen] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [language, setLanguage] = useState<Language>('pt');
   const [currency, setCurrency] = useState<Currency>('BRL');
@@ -145,6 +147,7 @@ export default function App() {
   const handleSelectSet = (setId: string) => {
     setSelectedSetId(setId);
     setPage(0);
+    setIsSetPickerOpen(false);
   };
 
   const handleSearchChange = (text: string) => {
@@ -232,24 +235,29 @@ export default function App() {
 
   return (
     <SafeAreaView style={[styles.container, setBgStyle]}>
-      <Text style={styles.title}>{setTitle}</Text>
-
-      <View style={styles.setSelector}>
-        {CARD_SETS.map((item) => {
-          const active = item.id === currentSet.id;
-          return (
-            <TouchableOpacity
-              key={item.id}
-              style={[styles.setChip, active && styles.setChipActive]}
-              onPress={() => handleSelectSet(item.id)}
-            >
-              <Text style={[styles.setChipText, active && styles.setChipTextActive]}>
-                {language === 'pt' ? item.namePt : item.nameEn}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
+      {/* Cabeçalho com o Logo Poké Binder */}
+      <View style={styles.headerLogoContainer}>
+        <Image
+          source={require('./assets/poke-binder-logo.jpeg')}
+          style={styles.headerLogo}
+          resizeMode="contain"
+        />
       </View>
+
+      {/* Seletor em Lista (Dropdown) para escolher a coleção */}
+      <TouchableOpacity
+        style={styles.dropdownTrigger}
+        activeOpacity={0.8}
+        onPress={() => setIsSetPickerOpen(true)}
+      >
+        <View>
+          <Text style={styles.dropdownLabel}>
+            {language === 'pt' ? 'Coleção selecionada' : 'Selected set'}
+          </Text>
+          <Text style={styles.dropdownValue}>{setTitle}</Text>
+        </View>
+        <Text style={styles.dropdownArrow}>▾</Text>
+      </TouchableOpacity>
 
       <View style={styles.searchBox}>
         <TextInput
@@ -355,6 +363,69 @@ export default function App() {
         </TouchableOpacity>
       </View>
 
+      {/* Modal com a Lista de Coleções */}
+      <Modal
+        visible={isSetPickerOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setIsSetPickerOpen(false)}
+      >
+        <TouchableOpacity
+          style={styles.modalBackdrop}
+          activeOpacity={1}
+          onPress={() => setIsSetPickerOpen(false)}
+        >
+          <View style={styles.pickerModalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.pickerModalTitle}>
+                {language === 'pt' ? 'Escolha a Coleção' : 'Select Collection'}
+              </Text>
+              <TouchableOpacity
+                style={styles.modalCloseBtn}
+                onPress={() => setIsSetPickerOpen(false)}
+              >
+                <Text style={styles.modalCloseText}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
+            <FlatList
+              data={CARD_SETS}
+              keyExtractor={(item) => item.id}
+              renderItem={({ item }) => {
+                const isSelected = item.id === currentSet.id;
+                const setCardCount = cards.filter((c) => c.setId === item.id).length;
+
+                return (
+                  <TouchableOpacity
+                    style={[
+                      styles.pickerOption,
+                      isSelected && styles.pickerOptionSelected,
+                    ]}
+                    onPress={() => handleSelectSet(item.id)}
+                  >
+                    <View style={styles.pickerOptionInfo}>
+                      <Text
+                        style={[
+                          styles.pickerOptionText,
+                          isSelected && styles.pickerOptionTextSelected,
+                        ]}
+                      >
+                        {language === 'pt' ? item.namePt : item.nameEn}
+                      </Text>
+                      <Text style={styles.pickerOptionSub}>
+                        {setCardCount} {language === 'pt' ? 'cartas' : 'cards'}
+                      </Text>
+                    </View>
+                    {isSelected && <Text style={styles.pickerCheck}>✓</Text>}
+                  </TouchableOpacity>
+                );
+              }}
+            />
+          </View>
+        </TouchableOpacity>
+      </Modal>
+
+      {/* Modal de Visualização Ampliada da Carta */}
       <Modal
         visible={activeModalCard !== null}
         transparent
@@ -478,22 +549,54 @@ export default function App() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, padding: 14 },
-  title: { fontSize: 20, fontWeight: 'bold', marginBottom: 8, color: '#FFFFFF' },
-  setSelector: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10 },
-  setChip: {
+  headerLogoContainer: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#000000',
+    borderRadius: 12,
     paddingVertical: 6,
-    paddingHorizontal: 10,
-    borderRadius: 16,
-    backgroundColor: 'rgba(243, 244, 246, 0.92)',
+    paddingHorizontal: 12,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.15)',
+  },
+  headerLogo: {
+    width: '100%',
+    height: 95,
+  },
+
+  // Estilo do Seletor em Lista (Dropdown)
+  dropdownTrigger: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.95)',
     borderWidth: 1,
     borderColor: '#D1D5DB',
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginBottom: 10,
   },
-  setChipActive: {
-    backgroundColor: '#0F766E',
-    borderColor: '#14B8A6',
+  dropdownLabel: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: '#6B7280',
+    textTransform: 'uppercase',
   },
-  setChipText: { fontSize: 12, fontWeight: '600', color: '#1F2937' },
-  setChipTextActive: { color: '#FFFFFF' },
+  dropdownValue: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#111827',
+    marginTop: 1,
+  },
+  dropdownArrow: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: '#0F766E',
+    paddingLeft: 8,
+  },
+
   searchBox: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -579,6 +682,64 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: 18,
   },
+
+  // Estilos do Modal da Lista de Coleções
+  pickerModalCard: {
+    width: '100%',
+    maxWidth: 360,
+    maxHeight: '70%',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+  },
+  pickerModalTitle: {
+    fontSize: 17,
+    fontWeight: 'bold',
+    color: '#111827',
+  },
+  pickerOption: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    marginBottom: 6,
+    backgroundColor: '#F9FAFB',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+  },
+  pickerOptionSelected: {
+    backgroundColor: '#ECFDF5',
+    borderColor: '#10B981',
+  },
+  pickerOptionInfo: {
+    flex: 1,
+  },
+  pickerOptionText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#1F2937',
+  },
+  pickerOptionTextSelected: {
+    color: '#065F46',
+    fontWeight: '700',
+  },
+  pickerOptionSub: {
+    fontSize: 11,
+    color: '#6B7280',
+    marginTop: 2,
+  },
+  pickerCheck: {
+    fontSize: 16,
+    fontWeight: 'bold',
+    color: '#059669',
+    marginLeft: 8,
+  },
+
+  // Estilos do Modal da Carta
   modalCard: {
     width: '100%',
     maxWidth: 360,
