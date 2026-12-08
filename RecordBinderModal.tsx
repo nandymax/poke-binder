@@ -495,7 +495,7 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   fallbackImage: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     opacity: 0.45,
   },
   hudTop: {
