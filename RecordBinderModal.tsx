@@ -13,25 +13,15 @@ import {
 import { createWorker } from 'tesseract.js';
 import { Currency, Language, PokemonCardItem } from './types';
 
-export interface SurpriseCardDraft {
-  namePt: string;
-  nameEn: string;
-  cardNumber: string;
-  priceUsd: number;
-  imageUrl?: string;
-}
-
 interface RecordBinderModalProps {
   visible: boolean;
   cards: PokemonCardItem[];
-  currentSetId: string;
   language: Language;
   currency: Currency;
   usdToBrlRate: number;
   autoSaveOnStop?: boolean;
   onClose: () => void;
   onSaveCardToAlbum: (cardId: string, capturedImageUri?: string) => void;
-  onAddSurpriseCardToAlbum: (draft: SurpriseCardDraft) => void;
 }
 
 const normalizeText = (value: string) =>
@@ -43,20 +33,12 @@ const normalizeText = (value: string) =>
     .replace(/\s+/g, ' ')
     .trim();
 
-const extractCardNumberCandidate = (ocrRawText: string): string | null => {
-  const match = ocrRawText.match(/\b(\d{1,3})\s*\/\s*(\d{2,3})\b/);
-  if (!match) return null;
-  const numPart = match[1].padStart(3, '0');
-  const totalPart = match[2].padStart(3, '0');
-  return `${numPart}/${totalPart}`;
-};
-
 const matchCardFromOcrText = (
   ocrRawText: string,
   cards: PokemonCardItem[]
 ): PokemonCardItem | null => {
   const cleanText = normalizeText(ocrRawText);
-  if (!cleanText || cleanText.length < 3) return null;
+  if (!cleanText || cleanText.length < 2) return null;
 
   let bestCard: PokemonCardItem | null = null;
   let bestScore = 0;
@@ -66,51 +48,32 @@ const matchCardFromOcrText = (
     const namePt = normalizeText(card.namePt);
     const nameEn = normalizeText(card.nameEn);
     const cardNumber = normalizeText(card.cardNumber);
-    const [rawNumPart, rawTotalPart] = cardNumber.split('/').map((s) => s.trim());
-    const paddedNum = rawNumPart ? rawNumPart.padStart(3, '0') : '';
-    const unpaddedNum = rawNumPart ? rawNumPart.replace(/^0+/, '') : '';
+    const numberPrefix = cardNumber.split('/')[0]?.trim();
 
     if (cardNumber && cleanText.includes(cardNumber)) {
-      score += 130;
-    } else if (rawNumPart && rawTotalPart) {
-      const pairRegex = new RegExp(
-        `\\b0*${unpaddedNum}\\s*/\\s*0*${rawTotalPart.replace(/^0+/, '')}\\b`,
-        'i'
-      );
-      if (pairRegex.test(cleanText)) {
-        score += 115;
-      } else if (unpaddedNum.length >= 2) {
-        const slashPrefixRegex = new RegExp(`\\b0*${unpaddedNum}\\s*/`, 'i');
-        if (slashPrefixRegex.test(cleanText)) {
-          score += 85;
-        }
-      }
-    }
-
-    if (paddedNum && paddedNum.length >= 2 && cleanText.includes(paddedNum)) {
-      score += 80;
-    } else if (unpaddedNum && unpaddedNum.length >= 2) {
-      const numBoundaryRegex = new RegExp(`(^|\\s)0*${unpaddedNum}(\\s|/|$)`, 'i');
-      if (numBoundaryRegex.test(cleanText)) {
-        score += 65;
+      score += 100;
+    } else if (numberPrefix && numberPrefix.length >= 2) {
+      const numRegex = new RegExp(`\\b0*${numberPrefix.replace(/^0+/, '')}\\b`, 'i');
+      if (numRegex.test(cleanText)) {
+        score += 45;
       }
     }
 
     if (namePt.length >= 3 && cleanText.includes(namePt)) {
-      score += 90;
+      score += 75;
     }
     if (nameEn.length >= 3 && cleanText.includes(nameEn)) {
-      score += 90;
+      score += 75;
     }
 
     const wordsPt = namePt.split(' ').filter((w) => w.length >= 4);
     for (const w of wordsPt) {
-      if (cleanText.includes(w)) score += 25;
+      if (cleanText.includes(w)) score += 20;
     }
 
     const wordsEn = nameEn.split(' ').filter((w) => w.length >= 4);
     for (const w of wordsEn) {
-      if (cleanText.includes(w)) score += 25;
+      if (cleanText.includes(w)) score += 20;
     }
 
     if (score > bestScore) {
@@ -119,20 +82,18 @@ const matchCardFromOcrText = (
     }
   }
 
-  return bestScore >= 70 ? bestCard : null;
+  return bestScore >= 40 ? bestCard : null;
 };
 
 export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
   visible,
   cards,
-  currentSetId,
   language,
   currency,
   usdToBrlRate,
   autoSaveOnStop = true,
   onClose,
   onSaveCardToAlbum,
-  onAddSurpriseCardToAlbum,
 }) => {
   const [query, setQuery] = useState('');
   const [detectedCardId, setDetectedCardId] = useState<string | null>(null);
@@ -143,13 +104,6 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
   const [cameraActive, setCameraActive] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [recordedVideoUrl, setRecordedVideoUrl] = useState<string | null>(null);
-
-  // Estado para carta surpresa não cadastrada
-  const [surpriseCandidate, setSurpriseCandidate] = useState<SurpriseCardDraft | null>(
-    null
-  );
-  const [surpriseNameInput, setSurpriseNameInput] = useState('');
-  const [surprisePriceInput, setSurprisePriceInput] = useState('0');
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -169,17 +123,17 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
 
   const filteredCards = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const base = q
-      ? cards.filter(
-          (c) =>
-            c.namePt.toLowerCase().includes(q) ||
-            c.nameEn.toLowerCase().includes(q) ||
-            c.cardNumber.toLowerCase().includes(q) ||
-            String(c.albumSlot) === q
-        )
-      : cards.filter((c) => c.setId === currentSetId);
-    return base.slice(0, 12);
-  }, [cards, currentSetId, query]);
+    if (!q) return cards.slice(0, 12);
+    return cards
+      .filter(
+        (c) =>
+          c.namePt.toLowerCase().includes(q) ||
+          c.nameEn.toLowerCase().includes(q) ||
+          c.cardNumber.toLowerCase().includes(q) ||
+          String(c.albumSlot) === q
+      )
+      .slice(0, 12);
+  }, [cards, query]);
 
   const formatMoney = (amountUsd: number) => {
     if (currency === 'BRL') {
@@ -250,9 +204,6 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
   useEffect(() => {
     if (visible) {
       setDetectedCardId(null);
-      setSurpriseCandidate(null);
-      setSurpriseNameInput('');
-      setSurprisePriceInput('0');
       setQuery('');
       setStatusNotice(null);
       setRecordedVideoUrl(null);
@@ -328,7 +279,6 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
     }
 
     setIsScanning(true);
-    setSurpriseCandidate(null);
     setStatusNotice(
       language === 'pt'
         ? 'Lendo carta na câmera...'
@@ -341,44 +291,23 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
       const recognizedText = result?.data?.text ?? '';
       const matched = matchCardFromOcrText(recognizedText, cards);
 
-      if (matched) {
-        setDetectedCardId(matched.id);
-        onSaveCardToAlbum(matched.id, frameUri);
-
-        const cardName = language === 'pt' ? matched.namePt : matched.nameEn;
+      if (!matched) {
         setStatusNotice(
           language === 'pt'
-            ? `Identificada e salva: ${cardName} (${formatMoney(matched.priceUsd)})`
-            : `Identified & saved: ${cardName} (${formatMoney(matched.priceUsd)})`
+            ? 'Carta não identificada com clareza. Aproxime a carta/número ou toque na lista abaixo.'
+            : 'Card not clearly recognized. Move card/number closer or tap the list below.'
         );
         return;
       }
 
-      const candidateCode = extractCardNumberCandidate(recognizedText);
-      const defaultName = candidateCode
-        ? `Carta Surpresa (${candidateCode})`
-        : 'Carta Surpresa do Booster';
+      setDetectedCardId(matched.id);
+      onSaveCardToAlbum(matched.id, frameUri);
 
-      setSurpriseCandidate({
-        namePt: defaultName,
-        nameEn: candidateCode
-          ? `Surprise Card (${candidateCode})`
-          : 'Booster Surprise Card',
-        cardNumber: candidateCode ?? 'SURPRESA',
-        priceUsd: 0,
-        imageUrl: frameUri,
-      });
-      setSurpriseNameInput(defaultName);
-      setSurprisePriceInput('0');
-
+      const cardName = language === 'pt' ? matched.namePt : matched.nameEn;
       setStatusNotice(
         language === 'pt'
-          ? candidateCode
-            ? `Carta surpresa ${candidateCode} detectada fora do catálogo! Salve direto abaixo.`
-            : 'Carta surpresa detectada fora do catálogo! Salve direto abaixo.'
-          : candidateCode
-          ? `Surprise card ${candidateCode} detected outside catalog! Save below.`
-          : 'Surprise card detected outside catalog! Save below.'
+          ? `Identificada e salva: ${cardName} (${formatMoney(matched.priceUsd)})`
+          : `Identified & saved: ${cardName} (${formatMoney(matched.priceUsd)})`
       );
     } catch {
       setStatusNotice(
@@ -391,34 +320,12 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
     }
   };
 
-  const handleConfirmSurpriseSave = () => {
-    if (!surpriseCandidate) return;
-    const cleanName = surpriseNameInput.trim() || surpriseCandidate.namePt;
-    const parsedPrice = Number(surprisePriceInput.replace(',', '.'));
-    const validPrice = Number.isFinite(parsedPrice) && parsedPrice >= 0 ? parsedPrice : 0;
-
-    onAddSurpriseCardToAlbum({
-      ...surpriseCandidate,
-      namePt: cleanName,
-      nameEn: cleanName,
-      priceUsd: validPrice,
-    });
-
-    setStatusNotice(
-      language === 'pt'
-        ? `Carta surpresa adicionada ao álbum: ${cleanName} (${formatMoney(validPrice)})`
-        : `Surprise card added to binder: ${cleanName} (${formatMoney(validPrice)})`
-    );
-    setSurpriseCandidate(null);
-  };
-
   const startRecording = () => {
     setRecordedVideoUrl(null);
-    setSurpriseCandidate(null);
     setStatusNotice(
       language === 'pt'
-        ? 'Gravando booster... ao parar, a câmera identifica e salva.'
-        : 'Recording booster... on stop, camera identifies and saves.'
+        ? 'Gravando... ao parar, a câmera tentará identificar e salvar.'
+        : 'Recording... on stop, camera will identify and save.'
     );
     setSecondsElapsed(0);
     setIsRecording(true);
@@ -465,7 +372,6 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
 
   const handleManualPickFallback = (card: PokemonCardItem) => {
     const frameUri = captureFrameDataUrl();
-    setSurpriseCandidate(null);
     setDetectedCardId(card.id);
     onSaveCardToAlbum(card.id, frameUri);
     const cardName = language === 'pt' ? card.namePt : card.nameEn;
@@ -481,24 +387,6 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
     const secs = String(totalSec % 60).padStart(2, '0');
     return `${mins}:${secs}`;
   };
-
-  const hudPriceText = activeCard
-    ? formatMoney(activeCard.priceUsd)
-    : surpriseCandidate
-    ? `${formatMoney(surpriseCandidate.priceUsd)} (Surpresa)`
-    : language === 'pt'
-    ? 'Aponte a carta'
-    : 'Point card';
-
-  const hudTitleText = activeCard
-    ? language === 'pt'
-      ? activeCard.namePt
-      : activeCard.nameEn
-    : surpriseCandidate
-    ? `${surpriseCandidate.namePt} • ${surpriseCandidate.cardNumber}`
-    : language === 'pt'
-    ? 'Mostre a carta na câmera e grave ou capture'
-    : 'Show card to camera and record or capture';
 
   return (
     <Modal
@@ -569,13 +457,25 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
                 <Text style={styles.priceHudLabel}>
                   {language === 'pt' ? 'Valor aprox.' : 'Est. value'}
                 </Text>
-                <Text style={styles.priceHudValue}>{hudPriceText}</Text>
+                <Text style={styles.priceHudValue}>
+                  {activeCard
+                    ? formatMoney(activeCard.priceUsd)
+                    : language === 'pt'
+                    ? 'Aponte a carta'
+                    : 'Point card'}
+                </Text>
               </View>
             </View>
 
             <View style={styles.hudBottom}>
               <Text style={styles.hudCardName} numberOfLines={1}>
-                {hudTitleText}
+                {activeCard
+                  ? language === 'pt'
+                    ? activeCard.namePt
+                    : activeCard.nameEn
+                  : language === 'pt'
+                  ? 'Mostre a carta na câmera e grave ou capture'
+                  : 'Show card to camera and record or capture'}
               </Text>
               {activeCard && (
                 <Text style={styles.hudCardMeta}>
@@ -590,43 +490,6 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
           {statusNotice && (
             <View style={styles.savedBanner}>
               <Text style={styles.savedBannerText}>{statusNotice}</Text>
-            </View>
-          )}
-
-          {surpriseCandidate && (
-            <View style={styles.surpriseBox}>
-              <Text style={styles.surpriseTitle}>
-                ★ {language === 'pt' ? 'Carta Surpresa Detectada' : 'Surprise Card Detected'} (
-                {surpriseCandidate.cardNumber})
-              </Text>
-              <TextInput
-                style={styles.surpriseInput}
-                value={surpriseNameInput}
-                onChangeText={setSurpriseNameInput}
-                placeholder={
-                  language === 'pt'
-                    ? 'Nome da carta surpresa (opcional)...'
-                    : 'Surprise card name (optional)...'
-                }
-                placeholderTextColor="#6B7280"
-              />
-              <View style={styles.surpriseRow}>
-                <TextInput
-                  style={[styles.surpriseInput, { flex: 1, marginBottom: 0 }]}
-                  value={surprisePriceInput}
-                  onChangeText={setSurprisePriceInput}
-                  placeholder={language === 'pt' ? 'Valor aprox. USD' : 'Est. USD value'}
-                  placeholderTextColor="#6B7280"
-                />
-                <TouchableOpacity
-                  style={styles.surpriseSaveBtn}
-                  onPress={handleConfirmSurpriseSave}
-                >
-                  <Text style={styles.btnText}>
-                    {language === 'pt' ? '+ Salvar Surpresa' : '+ Save Surprise'}
-                  </Text>
-                </TouchableOpacity>
-              </View>
             </View>
           )}
 
@@ -696,8 +559,8 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
             onChangeText={setQuery}
             placeholder={
               language === 'pt'
-                ? 'Buscar carta em todas as coleções (nome ou nº)...'
-                : 'Search across all sets (name or #)...'
+                ? 'Buscar carta (nome ou nº)...'
+                : 'Search card (name or #)...'
             }
             placeholderTextColor="#6B7280"
           />
@@ -738,7 +601,7 @@ const styles = StyleSheet.create({
   card: {
     width: '100%',
     maxWidth: 420,
-    maxHeight: '92%',
+    maxHeight: '90%',
     backgroundColor: '#FFFFFF',
     borderRadius: 14,
     padding: 14,
@@ -768,7 +631,7 @@ const styles = StyleSheet.create({
   },
   previewBox: {
     width: '100%',
-    height: 225,
+    height: 235,
     borderRadius: 10,
     backgroundColor: '#090D16',
     overflow: 'hidden',
@@ -859,42 +722,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
   },
-  surpriseBox: {
-    backgroundColor: '#FFFBEB',
-    borderColor: '#F59E0B',
-    borderWidth: 1,
-    borderRadius: 8,
-    padding: 8,
-    marginBottom: 8,
-  },
-  surpriseTitle: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: '#92400E',
-    marginBottom: 6,
-  },
-  surpriseInput: {
-    borderWidth: 1,
-    borderColor: '#FCD34D',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 6,
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-    fontSize: 12,
-    color: '#111827',
-    marginBottom: 6,
-  },
-  surpriseRow: {
-    flexDirection: 'row',
-    gap: 8,
-    alignItems: 'center',
-  },
-  surpriseSaveBtn: {
-    backgroundColor: '#D97706',
-    paddingVertical: 8,
-    paddingHorizontal: 10,
-    borderRadius: 6,
-  },
   recordControls: {
     flexDirection: 'row',
     gap: 8,
@@ -957,7 +784,7 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   cardList: {
-    maxHeight: 120,
+    maxHeight: 130,
   },
   cardOption: {
     flexDirection: 'row',
