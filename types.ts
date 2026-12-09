@@ -20,3 +20,10 @@ export interface PokemonCardItem {
   owned: boolean;
   quantity: number;
 }
+export interface SurpriseCardDraft {
+  namePt: string;
+  nameEn: string;
+  cardNumber: string;
+  priceUsd: number;
+  imageUrl?: string;
+}

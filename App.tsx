@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+
 import {
   SafeAreaView,
   View,
@@ -14,9 +15,10 @@ import {
 import { CARD_SETS, INITIAL_CARDS } from './mockCards';
 import { BinderGrid } from './BinderGrid';
 import { RecordBinderModal } from './RecordBinderModal';
-import { Currency, Language, PokemonCardItem } from './types';
+import { Currency, Language, PokemonCardItem, SurpriseCardDraft } from './types';
 
 const STORAGE_KEY = 'pokemon_30y_tracker_cards_v1';
+const DEFAULT_USD_TO_BRL = 5.6;
 
 const getSetBackgroundStyle = (setId: string) => {
   if (setId === 'scarlet-violet-151') {
@@ -213,6 +215,32 @@ export default function App() {
       })
     );
   };
+  const handleAddSurpriseCard = (draft: SurpriseCardDraft) => {
+  const targetSetId = currentSet?.id ?? selectedSetId;
+  setCards((prev) => {
+    const cardsInSet = prev.filter((c) => c.setId === targetSetId);
+    const maxSlot = cardsInSet.reduce(
+      (max, item) => Math.max(max, item.albumSlot),
+      0
+    );
+
+    const newSurpriseCard: PokemonCardItem = {
+      id: `surprise-${targetSetId}-${Date.now()}`,
+      setId: targetSetId,
+      albumSlot: maxSlot + 1,
+      cardCode: draft.cardNumber,
+      cardNumber: draft.cardNumber,
+      namePt: draft.namePt,
+      nameEn: draft.nameEn,
+      priceUsd: draft.priceUsd,
+      owned: true,
+      quantity: 1,
+      imageUrl: draft.imageUrl ?? '',
+    };
+
+    return [...prev, newSurpriseCard];
+  });
+};
 
   const handlePickImageWeb = (cardId: string) => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') return;
@@ -372,16 +400,17 @@ export default function App() {
       </View>
 
       {/* Modal de Gravação com HUD de Valor e Salvamento Automático */}
-      <RecordBinderModal
-        visible={isRecordModalOpen}
-        cards={baseSetCards}
-        language={language}
-        currency={currency}
-        usdToBrlRate={usdToBrlRate}
-        onClose={() => setIsRecordModalOpen(false)}
-        onSaveCardToAlbum={handleSaveRecordedCard}
-      />
-
+   <RecordBinderModal
+  visible={isRecordModalOpen}
+  cards={cards}
+  currentSetId={currentSet?.id ?? selectedSetId}
+  language={language}
+  currency={currency}
+  usdToBrlRate={DEFAULT_USD_TO_BRL}
+  onClose={() => setIsRecordModalOpen(false)}
+  onSaveCardToAlbum={handleSaveRecordedCard}
+  onAddSurpriseCardToAlbum={handleAddSurpriseCard}
+/>
       {/* Modal com a Lista de Coleções */}
       <Modal
         visible={isSetPickerOpen}
