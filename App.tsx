@@ -45,14 +45,25 @@ const getSetBackgroundStyle = (setId: string) => {
 };
 
 export default function App() {
-  const [cards, setCards] = useState<PokemonCardItem[]>(() => {
-    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
+const [cards, setCards] = useState<PokemonCardItem[]>(() => {
+    if (
+      Platform.OS === 'web' &&
+      typeof window !== 'undefined' &&
+      window.localStorage
+    ) {
       try {
         const saved = window.localStorage.getItem(STORAGE_KEY);
         if (saved) {
-          const parsed = JSON.parse(saved);
+          const parsed: PokemonCardItem[] = JSON.parse(saved);
           if (Array.isArray(parsed) && parsed.length > 0) {
-            return parsed;
+            const savedMap = new Map(parsed.map((item) => [item.id, item]));
+            const mergedCatalog = INITIAL_CARDS.map(
+              (card) => savedMap.get(card.id) ?? card
+            );
+            const customSurpriseCards = parsed.filter(
+              (item) => !INITIAL_CARDS.some((base) => base.id === item.id)
+            );
+            return [...mergedCatalog, ...customSurpriseCards];
           }
         }
       } catch {

@@ -11,6 +11,11 @@ export const CARD_SETS: CardSet[] = [
     namePt: 'Escarlate e Violeta — 151',
     nameEn: 'Scarlet & Violet — 151',
   },
+  {
+    id: 'escuridao-absoluta',
+    namePt: 'Escuridão Absoluta (Pitch Black)',
+    nameEn: 'Pitch Black',
+  },
 ];
 
 // Taxa base usada no App.tsx para converter os preços do mercado brasileiro em USD base
@@ -23,7 +28,8 @@ const createCardArtUri = (
   title: string,
   accentColor: string,
   bgStart: string,
-  bgEnd: string
+  bgEnd: string,
+  badgeLabel = '30 ANOS • PT-BR'
 ): string => {
   const safeTitle = title.replace(/[<>&"]/g, '').slice(0, 22);
   const safeCode = code.replace(/[<>&"]/g, '');
@@ -42,7 +48,7 @@ const createCardArtUri = (
       <text x="20" y="40" font-family="Arial, sans-serif" font-size="14" font-weight="bold" fill="#FFFFFF">${safeCode}</text>
       <text x="172" y="40" font-family="Arial, sans-serif" font-size="13" font-weight="bold" fill="#FDE047">#${slot}</text>
       <text x="120" y="238" text-anchor="middle" font-family="Arial, sans-serif" font-size="14" font-weight="bold" fill="#FFFFFF">${safeTitle}</text>
-      <text x="120" y="264" text-anchor="middle" font-family="Arial, sans-serif" font-size="11" fill="#E5E7EB">30 ANOS • PT-BR</text>
+      <text x="120" y="264" text-anchor="middle" font-family="Arial, sans-serif" font-size="11" fill="#E5E7EB">${badgeLabel}</text>
     </svg>
   `.trim();
 
@@ -91,7 +97,7 @@ const OFFICIAL_30TH_ENTRIES: OfficialEntry[] = [
   { code: '028', namePt: 'Pikachu', priceBrl: 1.50 },
   { code: '029', namePt: 'Pikachu', priceBrl: 1.50 },
   { code: '030', namePt: 'Pikachu', priceBrl: 1.50 },
-  { code: '031', namePt: 'Pikachu', priceBrl: 1.50 },
+  { code: '031', namePt: 'Pikachu',priceBrl:1.50 },
   { code: '032', namePt: 'Pikachu', priceBrl: 1.50 },
   { code: '033', namePt: 'Pikachu', priceBrl: 1.50 },
   { code: '034', namePt: 'Pikachu', priceBrl: 1.50 },
@@ -277,6 +283,132 @@ const OFFICIAL_30TH_ENTRIES: OfficialEntry[] = [
   { code: '016', namePt: 'Energia Básica', priceBrl: 0.50 },
 ];
 
+const OFFICIAL_PITCH_BLACK_ENTRIES: OfficialEntry[] = [
+  // Base Set (001 a 084)
+  { code: '001', namePt: 'Tropius', priceBrl: 0.50 },
+  { code: '002', namePt: 'Grubbin', priceBrl: 0.45 },
+  { code: '003', namePt: 'Fomantis', priceBrl: 0.50 },
+  { code: '004', namePt: 'Lurantis ex', priceBrl: 3.50 },
+  { code: '005', namePt: 'Poltchageist', priceBrl: 0.50 },
+  { code: '006', namePt: 'Sinistcha', priceBrl: 0.85 },
+  { code: '007', namePt: 'Heatran', priceBrl: 1.20 },
+  { code: '008', namePt: 'Mega Delphox ex', priceBrl: 4.50 },
+  { code: '009', namePt: 'Sizzlipede', priceBrl: 0.40 },
+  { code: '010', namePt: 'Centiskorch', priceBrl: 0.85 },
+  { code: '011', namePt: 'Charcadet', priceBrl: 0.55 },
+  { code: '012', namePt: 'Armarouge', priceBrl: 1.20 },
+  { code: '013', namePt: 'Goldeen', priceBrl: 0.45 },
+  { code: '014', namePt: 'Seaking', priceBrl: 0.80 },
+  { code: '015', namePt: 'Wailmer', priceBrl: 0.50 },
+  { code: '016', namePt: 'Wailord ex', priceBrl: 3.80 },
+  { code: '017', namePt: 'Relicanth', priceBrl: 0.85 },
+  { code: '018', namePt: 'Popplio', priceBrl: 0.50 },
+  { code: '019', namePt: 'Brionne', priceBrl: 0.80 },
+  { code: '020', namePt: 'Primarina', priceBrl: 1.20 },
+  { code: '021', namePt: 'Finizen', priceBrl: 0.45 },
+  { code: '022', namePt: 'Palafin', priceBrl: 0.90 },
+  { code: '023', namePt: 'Electrike', priceBrl: 0.45 },
+  { code: '024', namePt: 'Manectric', priceBrl: 0.85 },
+  { code: '025', namePt: 'Charjabug', priceBrl: 0.50 },
+  { code: '026', namePt: 'Vikavolt', priceBrl: 0.90 },
+  { code: '027', namePt: 'Mega Zeraora ex', priceBrl: 7.50 },
+  { code: '028', namePt: 'Miraidon', priceBrl: 1.60 },
+  { code: '029', namePt: 'Slowpoke', priceBrl: 0.50 },
+  { code: '030', namePt: 'Slowbro', priceBrl: 0.90 },
+  { code: '031', namePt: 'Mega Slowbro ex', priceBrl: 4.50 },
+  { code: '032', namePt: 'Jynx', priceBrl: 0.85 },
+  { code: '033', namePt: 'Shuppet', priceBrl: 0.45 },
+  { code: '034', namePt: 'Banette', priceBrl: 0.85 },
+  { code: '035', namePt: 'Spiritomb', priceBrl: 0.90 },
+  { code: '036', namePt: 'Litwick', priceBrl: 0.50 },
+  { code: '037', namePt: 'Lampent', priceBrl: 0.85 },
+  { code: '038', namePt: 'Mega Chandelure ex', priceBrl: 6.00 },
+  { code: '039', namePt: 'Dhelmise', priceBrl: 0.90 },
+  { code: '040', namePt: 'Marshadow', priceBrl: 1.30 },
+  { code: '041', namePt: 'Annihilape', priceBrl: 1.40 },
+  { code: '042', namePt: 'Mankey', priceBrl: 0.45 },
+  { code: '043', namePt: 'Primeape', priceBrl: 0.80 },
+  { code: '044', namePt: 'Cranidos', priceBrl: 0.50 },
+  { code: '045', namePt: 'Rampardos ex', priceBrl: 3.60 },
+  { code: '046', namePt: 'Drilbur', priceBrl: 0.45 },
+  { code: '047', namePt: 'Koraidon', priceBrl: 1.60 },
+  { code: '048', namePt: 'Mega Darkrai ex', priceBrl: 9.00 },
+  { code: '049', namePt: 'Vullaby', priceBrl: 0.45 },
+  { code: '050', namePt: 'Mandibuzz', priceBrl: 0.85 },
+  { code: '051', namePt: 'Inkay', priceBrl: 0.45 },
+  { code: '052', namePt: 'Malamar', priceBrl: 0.85 },
+  { code: '053', namePt: 'Nickit', priceBrl: 0.45 },
+  { code: '054', namePt: 'Thievul', priceBrl: 0.85 },
+  { code: '055', namePt: 'Morpeko ex', priceBrl: 3.50 },
+  { code: '056', namePt: 'Zarude', priceBrl: 1.30 },
+  { code: '057', namePt: 'Maschiff', priceBrl: 0.45 },
+  { code: '058', namePt: 'Mabosstiff', priceBrl: 0.85 },
+  { code: '059', namePt: 'Chi-Yu', priceBrl: 1.60 },
+  { code: '060', namePt: 'Skarmory', priceBrl: 0.85 },
+  { code: '061', namePt: 'Shieldon', priceBrl: 0.50 },
+  { code: '062', namePt: 'Bastiodon', priceBrl: 0.90 },
+  { code: '063', namePt: 'Bronzor', priceBrl: 0.45 },
+  { code: '064', namePt: 'Bronzong', priceBrl: 0.85 },
+  { code: '065', namePt: 'Mega Excadrill ex', priceBrl: 5.50 },
+  { code: '066', namePt: 'Pikipek', priceBrl: 0.45 },
+  { code: '067', namePt: 'Trumbeak', priceBrl: 0.55 },
+  { code: '068', namePt: 'Toucannon', priceBrl: 0.85 },
+  { code: '069', namePt: 'Tipo Nulo', priceBrl: 0.90 },
+  { code: '070', namePt: 'Silvally', priceBrl: 1.40 },
+  { code: '071', namePt: 'Bombirdier', priceBrl: 0.85 },
+  { code: '072', namePt: 'Fóssil Armadura Arcaico', priceBrl: 0.50 },
+  { code: '073', namePt: 'Fóssil Crânio Arcaico', priceBrl: 0.50 },
+  { code: '074', namePt: 'Distintivo de Recomeço', priceBrl: 0.90 },
+  { code: '075', namePt: 'Sino Sombrio', priceBrl: 0.90 },
+  { code: '076', namePt: 'Pedreira de Fóssil', priceBrl: 0.90 },
+  { code: '077', namePt: 'Batalha Decisiva do Gladio', priceBrl: 1.20 },
+  { code: '078', namePt: 'Clarita', priceBrl: 1.20 },
+  { code: '079', namePt: 'Jett', priceBrl: 0.90 },
+  { code: '080', namePt: 'Vitalidade da Misty', priceBrl: 1.00 },
+  { code: '081', namePt: 'Recruta do Clã Corrosão', priceBrl: 0.90 },
+  { code: '082', namePt: 'Bombona', priceBrl: 0.90 },
+  { code: '083', namePt: 'Energia Sombria', priceBrl: 1.20 },
+  { code: '084', namePt: 'Energia Voltaica', priceBrl: 1.20 },
+
+  // Secretas / Raras Especiais (085 a 120)
+  { code: '085', namePt: 'Fomantis (IR)', priceBrl: 14.00 },
+  { code: '086', namePt: 'Armarouge (IR)', priceBrl: 16.00 },
+  { code: '087', namePt: 'Goldeen (IR)', priceBrl: 18.00 },
+  { code: '088', namePt: 'Primarina (IR)', priceBrl: 17.00 },
+  { code: '089', namePt: 'Manectric (IR)', priceBrl: 12.00 },
+  { code: '090', namePt: 'Slowbro (IR)', priceBrl: 22.00 },
+  { code: '091', namePt: 'Dhelmise (IR)', priceBrl: 14.00 },
+  { code: '092', namePt: 'Thievul (IR)', priceBrl: 15.00 },
+  { code: '093', namePt: 'Bastiodon (IR)', priceBrl: 28.00 },
+  { code: '094', namePt: 'Toucannon (IR)', priceBrl: 16.00 },
+  { code: '095', namePt: 'Silvally (IR)', priceBrl: 32.00 },
+  { code: '096', namePt: 'Lurantis ex (UR)', priceBrl: 18.00 },
+  { code: '097', namePt: 'Wailord ex (UR)', priceBrl: 18.00 },
+  { code: '098', namePt: 'Mega Zeraora ex (UR)', priceBrl: 22.00 },
+  { code: '099', namePt: 'Mega Chandelure ex (UR)', priceBrl: 20.00 },
+  { code: '100', namePt: 'Rampardos ex (UR)', priceBrl: 18.00 },
+  { code: '101', namePt: 'Mega Darkrai ex (UR)', priceBrl: 26.00 },
+  { code: '102', namePt: 'Morpeko ex (UR)', priceBrl: 18.00 },
+  { code: '103', namePt: 'Mega Excadrill ex (UR)', priceBrl: 24.00 },
+  { code: '104', namePt: 'Bracelete Bravio (UR)', priceBrl: 18.00 },
+  { code: '105', namePt: 'Martelo Esmagador (UR)', priceBrl: 18.00 },
+  { code: '106', namePt: 'Sino Sombrio (UR)', priceBrl: 16.00 },
+  { code: '107', namePt: 'Substituição de Energia (UR)', priceBrl: 16.00 },
+  { code: '108', namePt: 'Batalha Decisiva do Gladio (UR)', priceBrl: 14.00 },
+  { code: '109', namePt: 'Clarita (UR)', priceBrl: 42.00 },
+  { code: '110', namePt: 'Defensor Férreo (UR)', priceBrl: 15.00 },
+  { code: '111', namePt: 'Vitalidade da Misty (UR)', priceBrl: 52.00 },
+  { code: '112', namePt: 'Recruta do Clã Corrosão (UR)', priceBrl: 15.00 },
+  { code: '113', namePt: 'Bombona (UR)', priceBrl: 15.00 },
+  { code: '114', namePt: 'Mega Zeraora ex (SIR)', priceBrl: 119.50 },
+  { code: '115', namePt: 'Mega Chandelure ex (SIR)', priceBrl: 115.00 },
+  { code: '116', namePt: 'Mega Darkrai ex (SIR)', priceBrl: 420.00 },
+  { code: '117', namePt: 'Morpeko ex (SIR)', priceBrl: 124.95 },
+  { code: '118', namePt: 'Batalha Decisiva do Gladio (SIR)', priceBrl: 98.00 },
+  { code: '119', namePt: 'Clarita (SIR)', priceBrl: 117.50 },
+  { code: '120', namePt: 'Mega Darkrai ex (HR)', priceBrl: 435.00 },
+];
+
 const THIRTY_YEARS_CARDS: PokemonCardItem[] = OFFICIAL_30TH_ENTRIES.map((item, idx) => {
   const slot = idx + 1;
   const displayCode = item.code.replace(/B$|C$/, '');
@@ -296,7 +428,8 @@ const THIRTY_YEARS_CARDS: PokemonCardItem[] = OFFICIAL_30TH_ENTRIES.map((item, i
       item.namePt,
       isClassic ? '#FBBF24' : '#38BDF8',
       isClassic ? '#451A03' : '#0F172A',
-      isClassic ? '#92400E' : '#1E3A8A'
+      isClassic ? '#92400E' : '#1E3A8A',
+      '30 ANOS • PT-BR'
     ),
     priceUsd: brl(item.priceBrl),
     owned: false,
@@ -317,14 +450,50 @@ const SET_151_CARDS: PokemonCardItem[] = Array.from({ length: 18 }, (_, index) =
     cardNumber: `${formattedNum}/018`,
     namePt,
     nameEn: `151 Card #${slot}`,
-    imageUrl: createCardArtUri(slot, formattedNum, namePt, '#F472B6', '#312E81', '#4338CA'),
+    imageUrl: createCardArtUri(
+      slot,
+      formattedNum,
+      namePt,
+      '#F472B6',
+      '#312E81',
+      '#4338CA',
+      '151 • PT-BR'
+    ),
     priceUsd: Number((1.8 + slot * 1.15).toFixed(2)),
     owned: slot <= 3,
     quantity: slot <= 3 ? 1 : 0,
   };
 });
 
+const PITCH_BLACK_CARDS: PokemonCardItem[] = OFFICIAL_PITCH_BLACK_ENTRIES.map((item, idx) => {
+  const slot = idx + 1;
+  const isSecret = slot > 84;
+
+  return {
+    id: `pbl-${slot}-${item.code}`,
+    setId: 'escuridao-absoluta',
+    albumSlot: slot,
+    cardCode: item.code,
+    cardNumber: `${item.code}/084`,
+    namePt: item.namePt,
+    nameEn: item.namePt,
+    imageUrl: createCardArtUri(
+      slot,
+      `${item.code}/084`,
+      item.namePt,
+      isSecret ? '#C084FC' : '#38BDF8',
+      isSecret ? '#1E1B4B' : '#090D16',
+      isSecret ? '#581C87' : '#1E293B',
+      'ESCURIDÃO ABSOLUTA'
+    ),
+    priceUsd: brl(item.priceBrl),
+    owned: false,
+    quantity: 0,
+  };
+});
+
 export const INITIAL_CARDS: PokemonCardItem[] = [
   ...THIRTY_YEARS_CARDS,
   ...SET_151_CARDS,
+  ...PITCH_BLACK_CARDS,
 ];
