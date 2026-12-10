@@ -1,7 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AuthScreen, AuthUser } from './AuthScreen';
-
-const SESSION_KEY = 'poke_binder_active_user_v1';
 import {
   SafeAreaView,
   View,
@@ -19,19 +17,43 @@ import { BinderGrid } from './BinderGrid';
 import { RecordBinderModal } from './RecordBinderModal';
 import { Currency, Language, PokemonCardItem, SurpriseCardDraft } from './types';
 
-const STORAGE_KEY = 'pokemon_30y_tracker_cards_v1';
-const DEFAULT_USD_TO_BRL = 5.6;
+const SESSION_KEY = 'poke_binder_active_user_v1';
+const STORAGE_KEY_PREFIX = 'pokemon_30y_tracker_cards_v1';
+const DEFAULT_USD_TO_BRL = 5.8;
 
-//login
-const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => {
-  if (typeof window === 'undefined') return null;
-  try {
-    const raw = window.localStorage.getItem(SESSION_KEY);
-    return raw ? (JSON.parse(raw) as AuthUser) : null;
-  } catch {
-    return null;
+const getStorageKeyForUser = (userId: string) => `${STORAGE_KEY_PREFIX}_${userId}`;
+
+const loadCardsForUser = (userId: string): PokemonCardItem[] => {
+  if (
+    Platform.OS === 'web' &&
+    typeof window !== 'undefined' &&
+    window.localStorage
+  ) {
+    try {
+      const userKey = getStorageKeyForUser(userId);
+      const saved =
+        window.localStorage.getItem(userKey) ??
+        window.localStorage.getItem(STORAGE_KEY_PREFIX);
+
+      if (saved) {
+        const parsed: PokemonCardItem[] = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const savedMap = new Map(parsed.map((item) => [item.id, item]));
+          const mergedCatalog = INITIAL_CARDS.map(
+            (card) => savedMap.get(card.id) ?? card
+          );
+          const customSurpriseCards = parsed.filter(
+            (item) => !INITIAL_CARDS.some((base) => base.id === item.id)
+          );
+          return [...mergedCatalog, ...customSurpriseCards];
+        }
+      }
+    } catch {
+      // Fallback para INITIAL_CARDS caso falhe a leitura do storage
+    }
   }
-});
+  return INITIAL_CARDS;
+};
 
 const getSetBackgroundStyle = (setId: string) => {
   if (setId === 'scarlet-violet-151') {
@@ -44,7 +66,6 @@ const getSetBackgroundStyle = (setId: string) => {
           } as any)
         : {}),
     };
-    
   }
 
   return {
@@ -59,30 +80,26 @@ const getSetBackgroundStyle = (setId: string) => {
 };
 
 export default function App() {
-const [cards, setCards] = useState<PokemonCardItem[]>(() => {
-    if (
-      Platform.OS === 'web' &&
-      typeof window !== 'undefined' &&
-      window.localStorage
-    ) {
-      try {
-        const saved = window.localStorage.getItem(STORAGE_KEY);
-        if (saved) {
-          const parsed: PokemonCardItem[] = JSON.parse(saved);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            const savedMap = new Map(parsed.map((item) => [item.id, item]));
-            const mergedCatalog = INITIAL_CARDS.map(
-              (card) => savedMap.get(card.id) ?? card
-            );
-            const customSurpriseCards = parsed.filter(
-              (item) => !INITIAL_CARDS.some((base) => base.id === item.id)
-            );
-            return [...mergedCatalog, ...customSurpriseCards];
-          }
-        }
-      } catch {
-        // Fallback para INITIAL_CARDS caso falhe a leitura do storage
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const raw = window.localStorage.getItem(SESSION_KEY);
+      return raw ? (JSON.parse(raw) as AuthUser) : null;
+    } catch {
+      return null;
+    }
+  });
+
+  const [cards, setCards] = useState<PokemonCardItem[]>(() => {
+    if (typeof window === 'undefined') return INITIAL_CARDS;
+    try {
+      const raw = window.localStorage.getItem(SESSION_KEY);
+      const parsedUser = raw ? (JSON.parse(raw) as AuthUser) : null;
+      if (parsedUser?.id) {
+        return loadCardsForUser(parsedUser.id);
       }
+    } catch {
+      // Fallback para catálogo inicial
     }
     return INITIAL_CARDS;
   });
@@ -96,17 +113,34 @@ const [cards, setCards] = useState<PokemonCardItem[]>(() => {
   const [page, setPage] = useState<number>(0);
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
 
-  const usdToBrlRate = 5.8;
+  const usdToBrlRate = DEFAULT_USD_TO_BRL;
 
   useEffect(() => {
-    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
+    if (!currentUser) {
+      setCards(INITIAL_CARDS);
+      return;
+    }
+    setCards(loadCardsForUser(currentUser.id));
+    setPage(0);
+  }, [currentUser]);
+
+  useEffect(() => {
+    if (!currentUser) return;
+    if (
+      Platform.OS === 'web' &&
+      typeof window !== 'undefined' &&
+      window.localStorage
+    ) {
       try {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(cards));
+        window.localStorage.setItem(
+          getStorageKeyForUser(currentUser.id),
+          JSON.stringify(cards)
+        );
       } catch {
         // Ignora caso exceda limite de armazenamento do navegador
       }
     }
-  }, [cards]);
+  }, [cards, currentUser]);
 
   const currentSet = useMemo(
     () => CARD_SETS.find((s) => s.id === selectedSetId) ?? CARD_SETS[0],
@@ -159,7 +193,7 @@ const [cards, setCards] = useState<PokemonCardItem[]>(() => {
         .reduce((sum, item) => sum + item.priceUsd * Math.max(1, item.quantity), 0),
     [baseSetCards]
   );
- 
+
   const formatMoney = (amountUsd: number) => {
     if (currency === 'BRL') {
       return new Intl.NumberFormat('pt-BR', {
@@ -240,32 +274,33 @@ const [cards, setCards] = useState<PokemonCardItem[]>(() => {
       })
     );
   };
+
   const handleAddSurpriseCard = (draft: SurpriseCardDraft) => {
-  const targetSetId = currentSet?.id ?? selectedSetId;
-  setCards((prev) => {
-    const cardsInSet = prev.filter((c) => c.setId === targetSetId);
-    const maxSlot = cardsInSet.reduce(
-      (max, item) => Math.max(max, item.albumSlot),
-      0
-    );
+    const targetSetId = currentSet?.id ?? selectedSetId;
+    setCards((prev) => {
+      const cardsInSet = prev.filter((c) => c.setId === targetSetId);
+      const maxSlot = cardsInSet.reduce(
+        (max, item) => Math.max(max, item.albumSlot),
+        0
+      );
 
-    const newSurpriseCard: PokemonCardItem = {
-      id: `surprise-${targetSetId}-${Date.now()}`,
-      setId: targetSetId,
-      albumSlot: maxSlot + 1,
-      cardCode: draft.cardNumber,
-      cardNumber: draft.cardNumber,
-      namePt: draft.namePt,
-      nameEn: draft.nameEn,
-      priceUsd: draft.priceUsd,
-      owned: true,
-      quantity: 1,
-      imageUrl: draft.imageUrl ?? '',
-    };
+      const newSurpriseCard: PokemonCardItem = {
+        id: `surprise-${targetSetId}-${Date.now()}`,
+        setId: targetSetId,
+        albumSlot: maxSlot + 1,
+        cardCode: draft.cardNumber,
+        cardNumber: draft.cardNumber,
+        namePt: draft.namePt,
+        nameEn: draft.nameEn,
+        priceUsd: draft.priceUsd,
+        owned: true,
+        quantity: 1,
+        imageUrl: draft.imageUrl ?? '',
+      };
 
-    return [...prev, newSurpriseCard];
-  });
-};
+      return [...prev, newSurpriseCard];
+    });
+  };
 
   const handlePickImageWeb = (cardId: string) => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') return;
@@ -292,28 +327,40 @@ const [cards, setCards] = useState<PokemonCardItem[]>(() => {
     setCurrency(lang === 'pt' ? 'BRL' : 'USD');
   };
 
+  const handleAuthenticated = (user: AuthUser) => {
+    setCurrentUser(user);
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(SESSION_KEY, JSON.stringify(user));
+    }
+  };
+
+  const handleLogout = () => {
+    setCurrentUser(null);
+    if (typeof window !== 'undefined') {
+      window.localStorage.removeItem(SESSION_KEY);
+    }
+  };
+
+  if (!currentUser) {
+    return <AuthScreen onAuthenticated={handleAuthenticated} />;
+  }
+
   const setTitle = language === 'pt' ? currentSet.namePt : currentSet.nameEn;
- //login
-const handleAuthenticated = (user: AuthUser) => {
-  setCurrentUser(user);
-  if (typeof window !== 'undefined') {
-    window.localStorage.setItem(SESSION_KEY, JSON.stringify(user));
-  }
-};
-
-const handleLogout = () => {
-  setCurrentUser(null);
-  if (typeof window !== 'undefined') {
-    window.localStorage.removeItem(SESSION_KEY);
-  }
-};
-
-if (!currentUser) {
-  return <AuthScreen onAuthenticated={handleAuthenticated} />;
-}
 
   return (
     <SafeAreaView style={[styles.container, setBgStyle]}>
+      {/* Barra superior de sessão */}
+      <View style={styles.sessionBar}>
+        <Text style={styles.sessionText} numberOfLines={1}>
+          {currentUser.name}
+        </Text>
+        <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout}>
+          <Text style={styles.logoutBtnText}>
+            {language === 'pt' ? 'Sair' : 'Logout'}
+          </Text>
+        </TouchableOpacity>
+      </View>
+
       {/* Cabeçalho com o Logo Poké Binder */}
       <View style={styles.headerLogoContainer}>
         <Image
@@ -380,7 +427,7 @@ if (!currentUser) {
           onPress={() => setIsRecordModalOpen(true)}
         >
           <Text style={styles.btnText}>
-            ● {language === 'pt' ? 'Gravar Carta' : 'Record Card'}
+            ● {language === 'pt' ? 'Gravar Booster' : 'Record Booster'}
           </Text>
         </TouchableOpacity>
       </View>
@@ -442,18 +489,19 @@ if (!currentUser) {
         </TouchableOpacity>
       </View>
 
-      {/* Modal de Gravação com HUD de Valor e Salvamento Automático */}
-   <RecordBinderModal
-  visible={isRecordModalOpen}
-  cards={cards}
-  currentSetId={currentSet?.id ?? selectedSetId}
-  language={language}
-  currency={currency}
-  usdToBrlRate={DEFAULT_USD_TO_BRL}
-  onClose={() => setIsRecordModalOpen(false)}
-  onSaveCardToAlbum={handleSaveRecordedCard}
-  onAddSurpriseCardToAlbum={handleAddSurpriseCard}
-/>
+      {/* Modal de Gravação de Abertura de Booster */}
+      <RecordBinderModal
+        visible={isRecordModalOpen}
+        cards={cards}
+        currentSetId={currentSet?.id ?? selectedSetId}
+        language={language}
+        currency={currency}
+        usdToBrlRate={usdToBrlRate}
+        onClose={() => setIsRecordModalOpen(false)}
+        onSaveCardToAlbum={handleSaveRecordedCard}
+        onAddSurpriseCardToAlbum={handleAddSurpriseCard}
+      />
+
       {/* Modal com a Lista de Coleções */}
       <Modal
         visible={isSetPickerOpen}
@@ -640,6 +688,33 @@ if (!currentUser) {
 
 const styles = StyleSheet.create({
   container: { flex: 1, padding: 14 },
+  sessionBar: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+    paddingHorizontal: 4,
+  },
+  sessionText: {
+    flex: 1,
+    color: '#E2E8F0',
+    fontSize: 12,
+    fontWeight: '700',
+    marginRight: 8,
+  },
+  logoutBtn: {
+    backgroundColor: 'rgba(15, 23, 42, 0.85)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.25)',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 6,
+  },
+  logoutBtnText: {
+    color: '#F8FAFC',
+    fontSize: 11,
+    fontWeight: '700',
+  },
   headerLogoContainer: {
     alignItems: 'center',
     justifyContent: 'center',
