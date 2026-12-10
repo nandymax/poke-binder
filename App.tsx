@@ -159,25 +159,7 @@ const [cards, setCards] = useState<PokemonCardItem[]>(() => {
         .reduce((sum, item) => sum + item.priceUsd * Math.max(1, item.quantity), 0),
     [baseSetCards]
   );
-  //login
-const handleAuthenticated = (user: AuthUser) => {
-  setCurrentUser(user);
-  if (typeof window !== 'undefined') {
-    window.localStorage.setItem(SESSION_KEY, JSON.stringify(user));
-  }
-};
-
-const handleLogout = () => {
-  setCurrentUser(null);
-  if (typeof window !== 'undefined') {
-    window.localStorage.removeItem(SESSION_KEY);
-  }
-};
-
-if (!currentUser) {
-  return <AuthScreen onAuthenticated={handleAuthenticated} />;
-}
-
+ 
   const formatMoney = (amountUsd: number) => {
     if (currency === 'BRL') {
       return new Intl.NumberFormat('pt-BR', {
@@ -311,6 +293,24 @@ if (!currentUser) {
   };
 
   const setTitle = language === 'pt' ? currentSet.namePt : currentSet.nameEn;
+ //login
+const handleAuthenticated = (user: AuthUser) => {
+  setCurrentUser(user);
+  if (typeof window !== 'undefined') {
+    window.localStorage.setItem(SESSION_KEY, JSON.stringify(user));
+  }
+};
+
+const handleLogout = () => {
+  setCurrentUser(null);
+  if (typeof window !== 'undefined') {
+    window.localStorage.removeItem(SESSION_KEY);
+  }
+};
+
+if (!currentUser) {
+  return <AuthScreen onAuthenticated={handleAuthenticated} />;
+}
 
   return (
     <SafeAreaView style={[styles.container, setBgStyle]}>
