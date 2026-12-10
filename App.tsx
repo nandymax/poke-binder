@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { AuthScreen, AuthUser } from './AuthScreen';
 
+const SESSION_KEY = 'poke_binder_active_user_v1';
 import {
   SafeAreaView,
   View,
@@ -20,6 +22,17 @@ import { Currency, Language, PokemonCardItem, SurpriseCardDraft } from './types'
 const STORAGE_KEY = 'pokemon_30y_tracker_cards_v1';
 const DEFAULT_USD_TO_BRL = 5.6;
 
+//login
+const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(SESSION_KEY);
+    return raw ? (JSON.parse(raw) as AuthUser) : null;
+  } catch {
+    return null;
+  }
+});
+
 const getSetBackgroundStyle = (setId: string) => {
   if (setId === 'scarlet-violet-151') {
     return {
@@ -31,6 +44,7 @@ const getSetBackgroundStyle = (setId: string) => {
           } as any)
         : {}),
     };
+    
   }
 
   return {
@@ -145,6 +159,24 @@ const [cards, setCards] = useState<PokemonCardItem[]>(() => {
         .reduce((sum, item) => sum + item.priceUsd * Math.max(1, item.quantity), 0),
     [baseSetCards]
   );
+  //login
+const handleAuthenticated = (user: AuthUser) => {
+  setCurrentUser(user);
+  if (typeof window !== 'undefined') {
+    window.localStorage.setItem(SESSION_KEY, JSON.stringify(user));
+  }
+};
+
+const handleLogout = () => {
+  setCurrentUser(null);
+  if (typeof window !== 'undefined') {
+    window.localStorage.removeItem(SESSION_KEY);
+  }
+};
+
+if (!currentUser) {
+  return <AuthScreen onAuthenticated={handleAuthenticated} />;
+}
 
   const formatMoney = (amountUsd: number) => {
     if (currency === 'BRL') {
