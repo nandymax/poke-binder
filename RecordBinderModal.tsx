@@ -5,12 +5,12 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
-  ScrollView,
   Image,
   StyleSheet,
   Platform,
 } from 'react-native';
 import { createWorker } from 'tesseract.js';
+import { CARD_SETS } from './mockCards';
 import {
   Currency,
   Language,
@@ -31,6 +31,20 @@ interface RecordBinderModalProps {
   onAddSurpriseCardToAlbum: (draft: SurpriseCardDraft) => void;
 }
 
+interface ScoredCardMatch {
+  card: PokemonCardItem;
+  score: number;
+  nameScore: number;
+  numberScore: number;
+}
+
+interface HudSnapshot {
+  setLabel: string;
+  valueLabel: string;
+  cardTitle: string;
+  cardCode: string;
+}
+
 const normalizeText = (value: string) =>
   value
     .toLowerCase()
@@ -48,75 +62,90 @@ const extractCardNumberCandidate = (ocrRawText: string): string | null => {
   return `${numPart}/${totalPart}`;
 };
 
-const matchCardFromOcrText = (
-  ocrRawText: string,
-  cards: PokemonCardItem[]
-): PokemonCardItem | null => {
-  const cleanText = normalizeText(ocrRawText);
-  if (!cleanText || cleanText.length < 3) return null;
+const extractTitleHint = (ocrRawText: string): string | null => {
+  const lines = ocrRawText
+    .split(/\r?\n/)
+    .map((line) => normalizeText(line))
+    .filter((line) => line.length >= 3 && !/^\d+\s*\/\s*\d+$/.test(line));
 
-  let bestCard: PokemonCardItem | null = null;
-  let bestScore = 0;
+  if (lines.length === 0) return null;
+  const wordLine = lines.find((line) => /[a-z]{3,}/.test(line));
+  if (!wordLine) return null;
+  return wordLine.slice(0, 48);
+};
+
+const rankCardsFromOcrText = (
+  ocrRawText: string,
+  cards: PokemonCardItem[],
+  currentSetId: string
+): ScoredCardMatch[] => {
+  const cleanText = normalizeText(ocrRawText);
+  if (!cleanText || cleanText.length < 3) return [];
+
+  const tokens = cleanText.split(' ').filter((t) => t.length >= 2);
+  const codePairMatch = cleanText.match(/\b(\d{1,3})\s*\/\s*(\d{2,3})\b/);
+  const detectedNum = codePairMatch ? codePairMatch[1].replace(/^0+/, '') || '0' : null;
+  const detectedTotal = codePairMatch ? codePairMatch[2].replace(/^0+/, '') : null;
+
+  const matches: ScoredCardMatch[] = [];
 
   for (const card of cards) {
-    let score = 0;
+    let nameScore = 0;
+    let numberScore = 0;
+
     const namePt = normalizeText(card.namePt);
     const nameEn = normalizeText(card.nameEn);
     const cardNumber = normalizeText(card.cardNumber);
     const [rawNumPart, rawTotalPart] = cardNumber.split('/').map((s) => s.trim());
-    const paddedNum = rawNumPart ? rawNumPart.padStart(3, '0') : '';
-    const unpaddedNum = rawNumPart ? rawNumPart.replace(/^0+/, '') : '';
-
-    if (cardNumber && cleanText.includes(cardNumber)) {
-      score += 130;
-    } else if (rawNumPart && rawTotalPart) {
-      const pairRegex = new RegExp(
-        `\\b0*${unpaddedNum}\\s*/\\s*0*${rawTotalPart.replace(/^0+/, '')}\\b`,
-        'i'
-      );
-      if (pairRegex.test(cleanText)) {
-        score += 115;
-      } else if (unpaddedNum.length >= 2) {
-        const slashPrefixRegex = new RegExp(`\\b0*${unpaddedNum}\\s*/`, 'i');
-        if (slashPrefixRegex.test(cleanText)) {
-          score += 85;
-        }
-      }
-    }
-
-    if (paddedNum && paddedNum.length >= 2 && cleanText.includes(paddedNum)) {
-      score += 80;
-    } else if (unpaddedNum && unpaddedNum.length >= 2) {
-      const numBoundaryRegex = new RegExp(`(^|\\s)0*${unpaddedNum}(\\s|/|$)`, 'i');
-      if (numBoundaryRegex.test(cleanText)) {
-        score += 65;
-      }
-    }
+    const unpaddedNum = rawNumPart ? rawNumPart.replace(/^0+/, '') || '0' : '';
+    const unpaddedTotal = rawTotalPart ? rawTotalPart.replace(/^0+/, '') : '';
 
     if (namePt.length >= 3 && cleanText.includes(namePt)) {
-      score += 90;
+      nameScore += 120 + Math.min(30, namePt.length);
     }
     if (nameEn.length >= 3 && cleanText.includes(nameEn)) {
-      score += 90;
+      nameScore += 120 + Math.min(30, nameEn.length);
     }
 
-    const wordsPt = namePt.split(' ').filter((w) => w.length >= 4);
-    for (const w of wordsPt) {
-      if (cleanText.includes(w)) score += 25;
+    const nameWords = `${namePt} ${nameEn}`
+      .split(' ')
+      .filter((w, idx, arr) => w.length >= 2 && arr.indexOf(w) === idx);
+
+    for (const word of nameWords) {
+      if (word.length < 3 && !['ex', 'ir', 'ur', 'hr'].includes(word)) continue;
+      if (tokens.includes(word)) {
+        const isQualifier = ['mega', 'ex', 'sir', 'hr', 'ur', 'ir'].includes(word);
+        nameScore += isQualifier ? 26 : word.length >= 4 ? 22 : 12;
+      }
     }
 
-    const wordsEn = nameEn.split(' ').filter((w) => w.length >= 4);
-    for (const w of wordsEn) {
-      if (cleanText.includes(w)) score += 25;
+    if (cardNumber && cleanText.includes(cardNumber)) {
+      numberScore += 65;
+    } else if (detectedNum && unpaddedNum && detectedNum === unpaddedNum) {
+      if (detectedTotal && unpaddedTotal && detectedTotal === unpaddedTotal) {
+        numberScore += 55;
+      } else {
+        numberScore += 35;
+      }
     }
 
-    if (score > bestScore) {
-      bestScore = score;
-      bestCard = card;
+    const setBonus = card.setId === currentSetId ? 8 : 0;
+    const totalScore = nameScore + numberScore + setBonus;
+
+    if (nameScore >= 22 || totalScore >= 65) {
+      matches.push({
+        card,
+        score: totalScore,
+        nameScore,
+        numberScore,
+      });
     }
   }
 
-  return bestScore >= 70 ? bestCard : null;
+  return matches.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    return b.nameScore - a.nameScore;
+  });
 };
 
 export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
@@ -131,8 +160,8 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
   onSaveCardToAlbum,
   onAddSurpriseCardToAlbum,
 }) => {
-  const [query, setQuery] = useState('');
   const [detectedCardId, setDetectedCardId] = useState<string | null>(null);
+  const [candidateMatches, setCandidateMatches] = useState<ScoredCardMatch[]>([]);
   const [isRecording, setIsRecording] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
   const [secondsElapsed, setSecondsElapsed] = useState(0);
@@ -153,6 +182,11 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
   const chunksRef = useRef<Blob[]>([]);
   const autoSaveRef = useRef<boolean>(autoSaveOnStop);
   const ocrWorkerRef = useRef<Awaited<ReturnType<typeof createWorker>> | null>(null);
+  const recordCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const recordRafRef = useRef<number | null>(null);
+  const autoDetectIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const autoDetectBusyRef = useRef<boolean>(false);
+  const savedCardIdsDuringSessionRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     autoSaveRef.current = autoSaveOnStop;
@@ -162,20 +196,6 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
     () => (detectedCardId ? cards.find((c) => c.id === detectedCardId) ?? null : null),
     [cards, detectedCardId]
   );
-
-  const filteredCards = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const base = q
-      ? cards.filter(
-          (c) =>
-            c.namePt.toLowerCase().includes(q) ||
-            c.nameEn.toLowerCase().includes(q) ||
-            c.cardNumber.toLowerCase().includes(q) ||
-            String(c.albumSlot) === q
-        )
-      : cards.filter((c) => c.setId === currentSetId);
-    return base.slice(0, 12);
-  }, [cards, currentSetId, query]);
 
   const formatMoney = (amountUsd: number) => {
     if (currency === 'BRL') {
@@ -188,6 +208,144 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
       style: 'currency',
       currency: 'USD',
     }).format(amountUsd);
+  };
+
+  const formatTimer = (totalSec: number) => {
+    const mins = String(Math.floor(totalSec / 60)).padStart(2, '0');
+    const secs = String(totalSec % 60).padStart(2, '0');
+    return `${mins}:${secs}`;
+  };
+
+  const getSetName = (setId: string) => {
+    const found = CARD_SETS.find((s) => s.id === setId);
+    if (!found) return setId;
+    return language === 'pt' ? found.namePt : found.nameEn;
+  };
+
+  const hudPriceText = activeCard
+    ? formatMoney(activeCard.priceUsd)
+    : surpriseCandidate
+    ? `${formatMoney(surpriseCandidate.priceUsd)} (Surpresa)`
+    : language === 'pt'
+    ? 'Aguardando carta...'
+    : 'Waiting for card...';
+
+  const hudTitleText = activeCard
+    ? language === 'pt'
+      ? activeCard.namePt
+      : activeCard.nameEn
+    : surpriseCandidate
+    ? `${surpriseCandidate.namePt} • ${surpriseCandidate.cardNumber}`
+    : language === 'pt'
+    ? 'Abra o booster na frente da câmara'
+    : 'Open booster pack in front of camera';
+
+  const hudSnapshotRef = useRef<HudSnapshot>({
+    setLabel: getSetName(currentSetId),
+    valueLabel: hudPriceText,
+    cardTitle: hudTitleText,
+    cardCode: '',
+  });
+
+  useEffect(() => {
+    hudSnapshotRef.current = {
+      setLabel: getSetName(activeCard?.setId ?? currentSetId),
+      valueLabel: hudPriceText,
+      cardTitle: hudTitleText,
+      cardCode: activeCard ? `#${activeCard.albumSlot} • ${activeCard.cardNumber}` : '',
+    };
+  }, [
+    activeCard,
+    currentSetId,
+    language,
+    currency,
+    usdToBrlRate,
+    surpriseCandidate,
+    hudPriceText,
+    hudTitleText,
+  ]);
+
+  const cleanupRecordingTimers = () => {
+    if (recordRafRef.current !== null) {
+      cancelAnimationFrame(recordRafRef.current);
+      recordRafRef.current = null;
+    }
+    if (autoDetectIntervalRef.current !== null) {
+      clearInterval(autoDetectIntervalRef.current);
+      autoDetectIntervalRef.current = null;
+    }
+    autoDetectBusyRef.current = false;
+  };
+
+  const drawCompositeFrame = () => {
+    const videoEl = videoRef.current;
+    const canvas = recordCanvasRef.current;
+    if (!videoEl || !canvas || !videoEl.videoWidth || !videoEl.videoHeight) {
+      return;
+    }
+
+    const width = Math.min(1280, videoEl.videoWidth);
+    const height = Math.round((videoEl.videoHeight / videoEl.videoWidth) * width);
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const snap = hudSnapshotRef.current;
+
+    ctx.drawImage(videoEl, 0, 0, width, height);
+
+    const topBarHeight = Math.max(66, Math.round(height * 0.135));
+    const topBarY = 12;
+    const topBarCenterY = topBarY + topBarHeight / 2;
+
+    ctx.fillStyle = 'rgba(9, 13, 22, 0.9)';
+    ctx.fillRect(12, topBarY, width - 24, topBarHeight);
+
+    const valueFontSize = Math.max(26, Math.min(44, Math.round(width * 0.048)));
+    ctx.fillStyle = '#FDE047';
+    ctx.font = `900 ${valueFontSize}px Arial, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText(
+      snap.valueLabel,
+      width / 2,
+      topBarCenterY + Math.round(valueFontSize * 0.34)
+    );
+
+    const hasCardDetails = Boolean(activeCard || surpriseCandidate);
+    const bottomBarHeight = hasCardDetails
+      ? Math.max(64, Math.round(height * 0.13))
+      : Math.max(52, Math.round(height * 0.11));
+    const bottomY = height - bottomBarHeight - 12;
+
+    ctx.fillStyle = 'rgba(9, 13, 22, 0.9)';
+    ctx.fillRect(12, bottomY, width - 24, bottomBarHeight);
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#93C5FD';
+    const setFontSize = Math.max(15, Math.min(22, Math.round(width * 0.024)));
+    ctx.font = `bold ${setFontSize}px Arial, sans-serif`;
+
+    if (hasCardDetails) {
+      ctx.fillText(snap.setLabel, 24, bottomY + Math.round(bottomBarHeight * 0.38));
+
+      ctx.fillStyle = '#FFFFFF';
+      const detailFontSize = Math.max(13, Math.min(18, Math.round(width * 0.02)));
+      ctx.font = `bold ${detailFontSize}px Arial, sans-serif`;
+      const cardLine = snap.cardCode
+        ? `${snap.cardTitle} • ${snap.cardCode}`
+        : snap.cardTitle;
+      ctx.fillText(cardLine, 24, bottomY + Math.round(bottomBarHeight * 0.76));
+    } else {
+      ctx.fillText(
+        snap.setLabel,
+        24,
+        bottomY + bottomBarHeight / 2 + Math.round(setFontSize * 0.34)
+      );
+    }
   };
 
   const getOcrWorker = async () => {
@@ -214,8 +372,8 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
     ) {
       setCameraError(
         language === 'pt'
-          ? 'Câmara ao vivo não disponível neste ambiente; use a busca/lista abaixo se precisar.'
-          : 'Live camera unavailable in this environment; use search/list below if needed.'
+          ? 'Câmara ao vivo não disponível neste navegador.'
+          : 'Live camera unavailable in this browser.'
       );
       return;
     }
@@ -246,22 +404,25 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
   useEffect(() => {
     if (visible) {
       setDetectedCardId(null);
+      setCandidateMatches([]);
       setSurpriseCandidate(null);
       setSurpriseNameInput('');
       setSurprisePriceInput('0');
-      setQuery('');
       setStatusNotice(null);
       setRecordedVideoUrl(null);
+      savedCardIdsDuringSessionRef.current.clear();
       startCameraWeb();
     } else {
       if (isRecording) {
-        stopRecording(false);
+        stopRecording();
       }
+      cleanupRecordingTimers();
       stopCameraStream();
       setSecondsElapsed(0);
       setIsRecording(false);
     }
     return () => {
+      cleanupRecordingTimers();
       stopCameraStream();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -284,7 +445,7 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
     return () => clearInterval(timer);
   }, [isRecording]);
 
-  const captureFrameDataUrl = (): string | undefined => {
+  const captureVideoFrame = (enhanceForOcr = false): string | undefined => {
     if (
       Platform.OS !== 'web' ||
       typeof document === 'undefined' ||
@@ -298,7 +459,7 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
     if (!videoEl.videoWidth || !videoEl.videoHeight) return undefined;
 
     const canvas = document.createElement('canvas');
-    const maxWidth = 720;
+    const maxWidth = enhanceForOcr ? 960 : 720;
     const scale = Math.min(1, maxWidth / videoEl.videoWidth);
     canvas.width = Math.round(videoEl.videoWidth * scale);
     canvas.height = Math.round(videoEl.videoHeight * scale);
@@ -306,84 +467,97 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return undefined;
 
+    if (enhanceForOcr && 'filter' in ctx) {
+      ctx.filter = 'grayscale(100%) contrast(135%) brightness(105%)';
+    }
     ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL('image/jpeg', 0.8);
-  };
-
-  const identifyAndSaveFromCamera = async () => {
-    if (isScanning) return;
-    const frameUri = captureFrameDataUrl();
-
-    if (!frameUri || Platform.OS !== 'web') {
-      setStatusNotice(
-        language === 'pt'
-          ? 'Sem frame da câmara disponível para leitura automática.'
-          : 'No camera frame available for automatic recognition.'
-      );
-      return;
+    if ('filter' in ctx) {
+      ctx.filter = 'none';
     }
 
-    setIsScanning(true);
+    return canvas.toDataURL('image/jpeg', enhanceForOcr ? 0.86 : 0.8);
+  };
+
+  const commitMatchedCard = (card: PokemonCardItem, frameUri?: string) => {
+    setDetectedCardId(card.id);
+    setCandidateMatches([]);
     setSurpriseCandidate(null);
+
+    if (autoSaveRef.current && !savedCardIdsDuringSessionRef.current.has(card.id)) {
+      savedCardIdsDuringSessionRef.current.add(card.id);
+      onSaveCardToAlbum(card.id, frameUri);
+    }
+
+    const cardName = language === 'pt' ? card.namePt : card.nameEn;
+    const setName = getSetName(card.setId);
     setStatusNotice(
       language === 'pt'
-        ? 'A ler carta na câmara...'
-        : 'Scanning card from camera...'
+        ? `Salva no álbum: ${cardName} (${setName}) • ${formatMoney(card.priceUsd)}`
+        : `Saved to binder: ${cardName} (${setName}) • ${formatMoney(card.priceUsd)}`
     );
+  };
+
+  const runAutoDetectionTick = async () => {
+    if (autoDetectBusyRef.current || Platform.OS !== 'web') return;
+    const displayFrameUri = captureVideoFrame(false);
+    const ocrFrameUri = captureVideoFrame(true);
+    if (!ocrFrameUri) return;
+
+    autoDetectBusyRef.current = true;
+    setIsScanning(true);
 
     try {
       const worker = await getOcrWorker();
-      const result = await worker.recognize(frameUri);
+      const result = await worker.recognize(ocrFrameUri);
       const recognizedText = result?.data?.text ?? '';
-      const matched = matchCardFromOcrText(recognizedText, cards);
+      const ranked = rankCardsFromOcrText(recognizedText, cards, currentSetId);
+      const topMatch = ranked[0];
+      const runnerUp = ranked[1];
 
-      if (matched) {
-        setDetectedCardId(matched.id);
-        onSaveCardToAlbum(matched.id, frameUri);
+      if (topMatch && topMatch.nameScore >= 40) {
+        const hasCloseSameNameRival =
+          runnerUp &&
+          runnerUp.nameScore >= 40 &&
+          topMatch.score - runnerUp.score < 20;
 
-        const cardName = language === 'pt' ? matched.namePt : matched.nameEn;
+        if (!hasCloseSameNameRival) {
+          commitMatchedCard(topMatch.card, displayFrameUri ?? ocrFrameUri);
+          return;
+        }
+
+        setCandidateMatches(ranked.slice(0, 4));
         setStatusNotice(
           language === 'pt'
-            ? `Identificada e guardada: ${cardName} (${formatMoney(matched.priceUsd)})`
-            : `Identified & saved: ${cardName} (${formatMoney(matched.priceUsd)})`
+            ? 'Mais de uma versão encontrada — toque na carta certa abaixo:'
+            : 'Multiple versions found — tap the right card below:'
         );
         return;
       }
 
       const candidateCode = extractCardNumberCandidate(recognizedText);
-      const defaultName = candidateCode
-        ? `Carta Surpresa (${candidateCode})`
-        : 'Carta Surpresa do Booster';
+      const titleHint = extractTitleHint(recognizedText);
+      if ((titleHint || candidateCode) && !surpriseCandidate) {
+        const defaultName = titleHint
+          ? `Carta Surpresa (${titleHint})`
+          : `Carta Surpresa (${candidateCode})`;
 
-      setSurpriseCandidate({
-        namePt: defaultName,
-        nameEn: candidateCode
-          ? `Surprise Card (${candidateCode})`
-          : 'Booster Surprise Card',
-        cardNumber: candidateCode ?? 'SURPRESA',
-        priceUsd: 0,
-        imageUrl: frameUri,
-      });
-      setSurpriseNameInput(defaultName);
-      setSurprisePriceInput('0');
-
-      setStatusNotice(
-        language === 'pt'
-          ? candidateCode
-            ? `Carta surpresa ${candidateCode} detetada fora do catálogo! Guarde diretamente abaixo.`
-            : 'Carta surpresa detetada fora do catálogo! Guarde diretamente abaixo.'
-          : candidateCode
-          ? `Surprise card ${candidateCode} detected outside catalog! Save below.`
-          : 'Surprise card detected outside catalog! Save below.'
-      );
+        setSurpriseCandidate({
+          namePt: defaultName,
+          nameEn: titleHint
+            ? `Surprise Card (${titleHint})`
+            : `Surprise Card (${candidateCode})`,
+          cardNumber: candidateCode ?? 'SURPRESA',
+          priceUsd: 0,
+          imageUrl: displayFrameUri ?? ocrFrameUri,
+        });
+        setSurpriseNameInput(defaultName);
+        setSurprisePriceInput('0');
+      }
     } catch {
-      setStatusNotice(
-        language === 'pt'
-          ? 'Falha na leitura automática da imagem.'
-          : 'Automatic image recognition failed.'
-      );
+      // Silencioso para não interromper a gravação contínua
     } finally {
       setIsScanning(false);
+      autoDetectBusyRef.current = false;
     }
   };
 
@@ -403,19 +577,24 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
 
     setStatusNotice(
       language === 'pt'
-        ? `Carta surpresa adicionada ao álbum: ${cleanName} (${formatMoney(validPrice)})`
-        : `Surprise card added to binder: ${cleanName} (${formatMoney(validPrice)})`
+        ? `Carta surpresa salva no álbum: ${cleanName} (${formatMoney(validPrice)})`
+        : `Surprise card saved to binder: ${cleanName} (${formatMoney(validPrice)})`
     );
     setSurpriseCandidate(null);
   };
 
   const startRecording = () => {
     setRecordedVideoUrl(null);
+    setCandidateMatches([]);
     setSurpriseCandidate(null);
+    setDetectedCardId(null);
+    savedCardIdsDuringSessionRef.current.clear();
+    cleanupRecordingTimers();
+
     setStatusNotice(
       language === 'pt'
-        ? 'A gravar booster... ao parar, a câmara identifica e guarda.'
-        : 'Recording booster... on stop, camera identifies and saves.'
+        ? 'Gravando abertura do booster... toque em Parar Gravação quando terminar.'
+        : 'Recording booster opening... tap Stop Recording when finished.'
     );
     setSecondsElapsed(0);
     setIsRecording(true);
@@ -423,79 +602,62 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
     if (
       Platform.OS === 'web' &&
       streamRef.current &&
-      typeof MediaRecorder !== 'undefined'
+      typeof MediaRecorder !== 'undefined' &&
+      typeof document !== 'undefined'
     ) {
       try {
+        const canvas = document.createElement('canvas');
+        canvas.width = 720;
+        canvas.height = 480;
+        recordCanvasRef.current = canvas;
+
+        const renderTick = () => {
+          drawCompositeFrame();
+          recordRafRef.current = requestAnimationFrame(renderTick);
+        };
+        recordRafRef.current = requestAnimationFrame(renderTick);
+
+        const compositeStream = canvas.captureStream(24);
         chunksRef.current = [];
-        const recorder = new MediaRecorder(streamRef.current);
+        const recorder = new MediaRecorder(compositeStream);
+
         recorder.ondataavailable = (event) => {
           if (event.data.size > 0) {
             chunksRef.current.push(event.data);
           }
         };
         recorder.onstop = () => {
+          cleanupRecordingTimers();
           const blob = new Blob(chunksRef.current, { type: 'video/webm' });
           setRecordedVideoUrl(URL.createObjectURL(blob));
         };
-        recorder.start();
+        recorder.start(500);
         recorderRef.current = recorder;
+
+        autoDetectIntervalRef.current = setInterval(() => {
+          void runAutoDetectionTick();
+        }, 2200);
       } catch {
-        // Mantém cronómetro ativo mesmo sem MediaRecorder
+        cleanupRecordingTimers();
       }
     }
   };
 
-  const stopRecording = (shouldAutoSave = autoSaveRef.current) => {
+  const stopRecording = () => {
     setIsRecording(false);
+    cleanupRecordingTimers();
+
     if (recorderRef.current && recorderRef.current.state !== 'inactive') {
       try {
+        if (typeof recorderRef.current.requestData === 'function') {
+          recorderRef.current.requestData();
+        }
         recorderRef.current.stop();
       } catch {
         // Ignora erro ao parar
       }
     }
-
-    if (shouldAutoSave) {
-      void identifyAndSaveFromCamera();
-    }
   };
-
-  const handleManualPickFallback = (card: PokemonCardItem) => {
-    const frameUri = captureFrameDataUrl();
-    setSurpriseCandidate(null);
-    setDetectedCardId(card.id);
-    onSaveCardToAlbum(card.id, frameUri);
-    const cardName = language === 'pt' ? card.namePt : card.nameEn;
-    setStatusNotice(
-      language === 'pt'
-        ? `Guardada no álbum: ${cardName} (${formatMoney(card.priceUsd)})`
-        : `Saved to binder: ${cardName} (${formatMoney(card.priceUsd)})`
-    );
-  };
-
-  const formatTimer = (totalSec: number) => {
-    const mins = String(Math.floor(totalSec / 60)).padStart(2, '0');
-    const secs = String(totalSec % 60).padStart(2, '0');
-    return `${mins}:${secs}`;
-  };
-
-  const hudPriceText = activeCard
-    ? formatMoney(activeCard.priceUsd)
-    : surpriseCandidate
-    ? `${formatMoney(surpriseCandidate.priceUsd)} (Surpresa)`
-    : language === 'pt'
-    ? 'Aponte a carta'
-    : 'Point card';
-
-  const hudTitleText = activeCard
-    ? language === 'pt'
-      ? activeCard.namePt
-      : activeCard.nameEn
-    : surpriseCandidate
-    ? `${surpriseCandidate.namePt} • ${surpriseCandidate.cardNumber}`
-    : language === 'pt'
-    ? 'Mostre a carta na câmara e grave ou capture'
-    : 'Show card to camera and record or capture';
 
   return (
     <Modal
@@ -509,8 +671,8 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
           <View style={styles.header}>
             <Text style={styles.title}>
               {language === 'pt'
-                ? 'Gravar & Identificar Carta'
-                : 'Record & Auto-Identify'}
+                ? 'Gravar Abertura de Booster'
+                : 'Record Booster Opening'}
             </Text>
             <TouchableOpacity style={styles.closeBtn} onPress={onClose}>
               <Text style={styles.closeText}>✕</Text>
@@ -557,8 +719,8 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
                   {isRecording
                     ? `REC ${formatTimer(secondsElapsed)}`
                     : isScanning
-                    ? 'A LER...'
-                    : 'AUTO CAM'}
+                    ? 'AUTO...'
+                    : 'BOOSTER CAM'}
                 </Text>
               </View>
 
@@ -571,6 +733,9 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
             </View>
 
             <View style={styles.hudBottom}>
+              <Text style={styles.hudSetLabel} numberOfLines={1}>
+                {getSetName(activeCard?.setId ?? currentSetId)}
+              </Text>
               <Text style={styles.hudCardName} numberOfLines={1}>
                 {hudTitleText}
               </Text>
@@ -590,13 +755,34 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
             </View>
           )}
 
+          {candidateMatches.length > 0 && (
+            <View style={styles.candidatesBox}>
+              {candidateMatches.map(({ card }) => (
+                <TouchableOpacity
+                  key={card.id}
+                  style={styles.candidateRow}
+                  onPress={() =>
+                    commitMatchedCard(card, captureVideoFrame(false))
+                  }
+                >
+                  <Text style={styles.candidateName} numberOfLines={1}>
+                    {language === 'pt' ? card.namePt : card.nameEn} ({card.cardNumber})
+                  </Text>
+                  <Text style={styles.candidatePrice}>
+                    {formatMoney(card.priceUsd)}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          )}
+
           {surpriseCandidate && (
             <View style={styles.surpriseBox}>
               <Text style={styles.surpriseTitle}>
                 ★{' '}
                 {language === 'pt'
-                  ? 'Carta Surpresa Detetada'
-                  : 'Surprise Card Detected'}{' '}
+                  ? 'Carta Surpresa'
+                  : 'Surprise Card'}{' '}
                 ({surpriseCandidate.cardNumber})
               </Text>
               <TextInput
@@ -605,8 +791,8 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
                 onChangeText={setSurpriseNameInput}
                 placeholder={
                   language === 'pt'
-                    ? 'Nome da carta surpresa (opcional)...'
-                    : 'Surprise card name (optional)...'
+                    ? 'Nome da carta surpresa...'
+                    : 'Surprise card name...'
                 }
                 placeholderTextColor="#6B7280"
               />
@@ -625,7 +811,7 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
                   onPress={handleConfirmSurpriseSave}
                 >
                   <Text style={styles.btnText}>
-                    {language === 'pt' ? '+ Guardar Surpresa' : '+ Save Surprise'}
+                    {language === 'pt' ? '+ Salvar Surpresa' : '+ Save Surprise'}
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -636,7 +822,6 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
             {!isRecording ? (
               <TouchableOpacity
                 style={styles.recordBtn}
-                disabled={isScanning}
                 onPress={startRecording}
               >
                 <Text style={styles.btnText}>
@@ -646,86 +831,31 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
             ) : (
               <TouchableOpacity
                 style={styles.stopBtn}
-                onPress={() => stopRecording(true)}
+                onPress={stopRecording}
               >
                 <Text style={styles.btnText}>
-                  ■ {language === 'pt' ? 'Parar & Identificar' : 'Stop & Scan'}
+                  ■ {language === 'pt' ? 'Parar Gravação' : 'Stop Recording'}
                 </Text>
               </TouchableOpacity>
             )}
-
-            <TouchableOpacity
-              style={styles.saveNowBtn}
-              disabled={isScanning}
-              onPress={() => void identifyAndSaveFromCamera()}
-            >
-              <Text style={styles.btnText}>
-                {isScanning
-                  ? language === 'pt'
-                    ? 'A ler...'
-                    : 'Scanning...'
-                  : language === 'pt'
-                  ? 'Identificar & Guardar'
-                  : 'Scan & Save'}
-              </Text>
-            </TouchableOpacity>
           </View>
 
           {recordedVideoUrl && Platform.OS === 'web' && (
             <View style={styles.videoReadyBox}>
               <Text style={styles.videoReadyText}>
-                {language === 'pt' ? 'Vídeo gravado:' : 'Recorded video:'}
+                {language === 'pt' ? 'Vídeo pronto:' : 'Video ready:'}
               </Text>
               <a
                 href={recordedVideoUrl}
-                download="poke-binder-gravacao.webm"
+                download="abertura-booster.webm"
                 style={{ color: '#1D4ED8', fontWeight: 700, fontSize: 12 }}
               >
                 {language === 'pt'
-                  ? 'Transferir vídeo (.webm)'
+                  ? 'Baixar vídeo (.webm)'
                   : 'Download video (.webm)'}
               </a>
             </View>
           )}
-
-          <Text style={styles.fallbackHint}>
-            {language === 'pt'
-              ? 'Atalho manual (caso a câmara não leia o texto):'
-              : 'Manual fallback (if camera text is unreadable):'}
-          </Text>
-
-          <TextInput
-            style={styles.searchInput}
-            value={query}
-            onChangeText={setQuery}
-            placeholder={
-              language === 'pt'
-                ? 'Pesquisar carta em todas as coleções (nome ou nº)...'
-                : 'Search across all sets (name or #)...'
-            }
-            placeholderTextColor="#6B7280"
-          />
-
-          <ScrollView style={styles.cardList} nestedScrollEnabled>
-            {filteredCards.map((item) => {
-              const selected = item.id === activeCard?.id;
-              return (
-                <TouchableOpacity
-                  key={item.id}
-                  style={[styles.cardOption, selected && styles.cardOptionActive]}
-                  onPress={() => handleManualPickFallback(item)}
-                >
-                  <Text style={styles.cardOptionName} numberOfLines={1}>
-                    #{item.albumSlot}{' '}
-                    {language === 'pt' ? item.namePt : item.nameEn}
-                  </Text>
-                  <Text style={styles.cardOptionPrice}>
-                    {formatMoney(item.priceUsd)}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
         </View>
       </View>
     </Modal>
@@ -773,14 +903,14 @@ const styles = StyleSheet.create({
   },
   previewBox: {
     width: '100%',
-    height: 225,
+    height: 280,
     borderRadius: 10,
     backgroundColor: '#090D16',
     overflow: 'hidden',
     position: 'relative',
     justifyContent: 'space-between',
     padding: 10,
-    marginBottom: 8,
+    marginBottom: 10,
   },
   fallbackImage: {
     ...StyleSheet.absoluteFill,
@@ -812,30 +942,36 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   priceHud: {
-    backgroundColor: 'rgba(15, 23, 42, 0.9)',
-    borderWidth: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.92)',
+    borderWidth: 1.5,
     borderColor: '#FBBF24',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 10,
     alignItems: 'flex-end',
   },
   priceHudLabel: {
     color: '#FDE68A',
     fontSize: 10,
-    fontWeight: '600',
+    fontWeight: '700',
+    textTransform: 'uppercase',
   },
   priceHudValue: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '800',
+    color: '#FDE047',
+    fontSize: 19,
+    fontWeight: '900',
   },
   hudBottom: {
-    backgroundColor: 'rgba(0, 0, 0, 0.78)',
+    backgroundColor: 'rgba(9, 13, 22, 0.88)',
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 8,
     zIndex: 2,
+  },
+  hudSetLabel: {
+    color: '#93C5FD',
+    fontSize: 11,
+    fontWeight: '700',
   },
   hudCardName: {
     color: '#FFFFFF',
@@ -849,7 +985,7 @@ const styles = StyleSheet.create({
   errorText: {
     fontSize: 11,
     color: '#B45309',
-    marginBottom: 6,
+    marginBottom: 8,
   },
   savedBanner: {
     backgroundColor: '#ECFDF5',
@@ -863,6 +999,36 @@ const styles = StyleSheet.create({
     color: '#065F46',
     fontSize: 12,
     fontWeight: '700',
+  },
+  candidatesBox: {
+    backgroundColor: '#EFF6FF',
+    borderColor: '#93C5FD',
+    borderWidth: 1,
+    borderRadius: 8,
+    padding: 8,
+    marginBottom: 8,
+  },
+  candidateRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    paddingVertical: 6,
+    paddingHorizontal: 8,
+    borderRadius: 6,
+    marginBottom: 4,
+  },
+  candidateName: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#111827',
+    marginRight: 8,
+  },
+  candidatePrice: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#065F46',
   },
   surpriseBox: {
     backgroundColor: '#FFFBEB',
@@ -902,34 +1068,26 @@ const styles = StyleSheet.create({
   },
   recordControls: {
     flexDirection: 'row',
-    gap: 8,
-    marginBottom: 8,
+    marginBottom: 4,
   },
   recordBtn: {
     flex: 1,
     backgroundColor: '#DC2626',
-    paddingVertical: 9,
+    paddingVertical: 11,
     borderRadius: 8,
     alignItems: 'center',
   },
   stopBtn: {
     flex: 1,
     backgroundColor: '#374151',
-    paddingVertical: 9,
-    borderRadius: 8,
-    alignItems: 'center',
-  },
-  saveNowBtn: {
-    flex: 1,
-    backgroundColor: '#059669',
-    paddingVertical: 9,
+    paddingVertical: 11,
     borderRadius: 8,
     alignItems: 'center',
   },
   btnText: {
     color: '#FFFFFF',
     fontWeight: '700',
-    fontSize: 12,
+    fontSize: 13,
   },
   videoReadyBox: {
     flexDirection: 'row',
@@ -938,57 +1096,11 @@ const styles = StyleSheet.create({
     backgroundColor: '#EFF6FF',
     padding: 8,
     borderRadius: 8,
-    marginBottom: 8,
+    marginTop: 8,
   },
   videoReadyText: {
     fontSize: 12,
     color: '#1E3A8A',
     fontWeight: '600',
-  },
-  fallbackHint: {
-    fontSize: 11,
-    color: '#4B5563',
-    marginBottom: 4,
-    fontWeight: '600',
-  },
-  searchInput: {
-    borderWidth: 1,
-    borderColor: '#D1D5DB',
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    fontSize: 12,
-    color: '#111827',
-    marginBottom: 8,
-  },
-  cardList: {
-    maxHeight: 120,
-  },
-  cardOption: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 8,
-    paddingHorizontal: 10,
-    borderRadius: 8,
-    backgroundColor: '#F9FAFB',
-    marginBottom: 5,
-  },
-  cardOptionActive: {
-    backgroundColor: '#ECFDF5',
-    borderWidth: 1,
-    borderColor: '#10B981',
-  },
-  cardOptionName: {
-    flex: 1,
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#111827',
-    marginRight: 8,
-  },
-  cardOptionPrice: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#065F46',
   },
 });
