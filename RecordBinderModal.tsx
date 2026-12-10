@@ -41,6 +41,7 @@ interface ScoredCardMatch {
 interface HudSnapshot {
   setLabel: string;
   valueLabel: string;
+  boosterTotalLabel: string;
   cardTitle: string;
   cardCode: string;
 }
@@ -161,6 +162,7 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
   onAddSurpriseCardToAlbum,
 }) => {
   const [detectedCardId, setDetectedCardId] = useState<string | null>(null);
+  const [boosterTotalUsd, setBoosterTotalUsd] = useState<number>(0);
   const [candidateMatches, setCandidateMatches] = useState<ScoredCardMatch[]>([]);
   const [isRecording, setIsRecording] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
@@ -187,6 +189,7 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
   const autoDetectIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const autoDetectBusyRef = useRef<boolean>(false);
   const savedCardIdsDuringSessionRef = useRef<Set<string>>(new Set());
+  const countedCardIdsInBoosterRef = useRef<Set<string>>(new Set());
   const resetValueTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -237,11 +240,17 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
     if (resetValueTimeoutRef.current !== null) {
       clearTimeout(resetValueTimeoutRef.current);
     }
-    // Volta o valor a zero após breve exibição para não misturar com a próxima carta
     resetValueTimeoutRef.current = setTimeout(() => {
       setDetectedCardId(null);
       resetValueTimeoutRef.current = null;
     }, 1800);
+  };
+
+  const addToBoosterTotal = (key: string, priceUsd: number) => {
+    if (!countedCardIdsInBoosterRef.current.has(key)) {
+      countedCardIdsInBoosterRef.current.add(key);
+      setBoosterTotalUsd((prev) => prev + Math.max(0, priceUsd));
+    }
   };
 
   const hudPriceText = activeCard
@@ -249,6 +258,12 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
     : surpriseCandidate
     ? `${formatMoney(surpriseCandidate.priceUsd)} (Surpresa)`
     : zeroValueLabel;
+
+  const boosterTotalFormatted = formatMoney(boosterTotalUsd);
+  const boosterTotalHudText =
+    language === 'pt'
+      ? `Total booster: ${boosterTotalFormatted}`
+      : `Booster total: ${boosterTotalFormatted}`;
 
   const hudTitleText = activeCard
     ? language === 'pt'
@@ -263,6 +278,7 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
   const hudSnapshotRef = useRef<HudSnapshot>({
     setLabel: getSetName(currentSetId),
     valueLabel: zeroValueLabel,
+    boosterTotalLabel: boosterTotalHudText,
     cardTitle: hudTitleText,
     cardCode: '',
   });
@@ -271,6 +287,7 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
     hudSnapshotRef.current = {
       setLabel: getSetName(activeCard?.setId ?? currentSetId),
       valueLabel: hudPriceText,
+      boosterTotalLabel: boosterTotalHudText,
       cardTitle: hudTitleText,
       cardCode: activeCard ? `#${activeCard.albumSlot} • ${activeCard.cardNumber}` : '',
     };
@@ -282,6 +299,7 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
     usdToBrlRate,
     surpriseCandidate,
     hudPriceText,
+    boosterTotalHudText,
     hudTitleText,
   ]);
 
@@ -320,25 +338,36 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
 
     const snap = hudSnapshotRef.current;
 
+    // 1. Frame da câmera
     ctx.drawImage(videoEl, 0, 0, width, height);
 
-    const topBarHeight = Math.max(66, Math.round(height * 0.135));
+    // 2. Faixa superior: foco no valor da carta atual + total do booster
+    const topBarHeight = Math.max(74, Math.round(height * 0.15));
     const topBarY = 12;
-    const topBarCenterY = topBarY + topBarHeight / 2;
 
-    ctx.fillStyle = 'rgba(9, 13, 22, 0.9)';
+    ctx.fillStyle = 'rgba(9, 13, 22, 0.92)';
     ctx.fillRect(12, topBarY, width - 24, topBarHeight);
 
-    const valueFontSize = Math.max(26, Math.min(44, Math.round(width * 0.048)));
+    const valueFontSize = Math.max(26, Math.min(42, Math.round(width * 0.045)));
     ctx.fillStyle = '#FDE047';
     ctx.font = `900 ${valueFontSize}px Arial, sans-serif`;
     ctx.textAlign = 'center';
     ctx.fillText(
       snap.valueLabel,
       width / 2,
-      topBarCenterY + Math.round(valueFontSize * 0.34)
+      topBarY + Math.round(topBarHeight * 0.52)
     );
 
+    const totalFontSize = Math.max(13, Math.min(20, Math.round(width * 0.022)));
+    ctx.fillStyle = '#86EFAC';
+    ctx.font = `800 ${totalFontSize}px Arial, sans-serif`;
+    ctx.fillText(
+      snap.boosterTotalLabel,
+      width / 2,
+      topBarY + Math.round(topBarHeight * 0.84)
+    );
+
+    // 3. Faixa inferior: nome da coleção + carta/código
     const hasCardDetails = Boolean(activeCard || surpriseCandidate);
     const bottomBarHeight = hasCardDetails
       ? Math.max(64, Math.round(height * 0.13))
@@ -428,6 +457,7 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
   useEffect(() => {
     if (visible) {
       resetCardDisplayToZero();
+      setBoosterTotalUsd(0);
       setCandidateMatches([]);
       setSurpriseCandidate(null);
       setSurpriseNameInput('');
@@ -435,6 +465,7 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
       setStatusNotice(null);
       setRecordedVideoUrl(null);
       savedCardIdsDuringSessionRef.current.clear();
+      countedCardIdsInBoosterRef.current.clear();
       startCameraWeb();
     } else {
       if (isRecording) {
@@ -506,6 +537,7 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
     setDetectedCardId(card.id);
     setCandidateMatches([]);
     setSurpriseCandidate(null);
+    addToBoosterTotal(card.id, card.priceUsd);
     scheduleValueResetAfterShow();
 
     if (autoSaveRef.current && !savedCardIdsDuringSessionRef.current.has(card.id)) {
@@ -603,6 +635,8 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
       priceUsd: validPrice,
     });
 
+    addToBoosterTotal(`surprise-${cleanName}-${surpriseCandidate.cardNumber}`, validPrice);
+
     setStatusNotice(
       language === 'pt'
         ? `Carta surpresa salva no álbum: ${cleanName} (${formatMoney(validPrice)})`
@@ -616,8 +650,10 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
     setRecordedVideoUrl(null);
     setCandidateMatches([]);
     setSurpriseCandidate(null);
+    setBoosterTotalUsd(0);
     resetCardDisplayToZero();
     savedCardIdsDuringSessionRef.current.clear();
+    countedCardIdsInBoosterRef.current.clear();
     cleanupRecordingTimers();
 
     setStatusNotice(
@@ -756,9 +792,10 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
 
               <View style={styles.priceHud}>
                 <Text style={styles.priceHudLabel}>
-                  {language === 'pt' ? 'Valor aprox.' : 'Est. value'}
+                  {language === 'pt' ? 'Valor da carta' : 'Card value'}
                 </Text>
                 <Text style={styles.priceHudValue}>{hudPriceText}</Text>
+                <Text style={styles.boosterTotalText}>{boosterTotalHudText}</Text>
               </View>
             </View>
 
@@ -949,7 +986,7 @@ const styles = StyleSheet.create({
   hudTop: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     zIndex: 2,
   },
   recBadge: {
@@ -990,6 +1027,12 @@ const styles = StyleSheet.create({
     color: '#FDE047',
     fontSize: 19,
     fontWeight: '900',
+  },
+  boosterTotalText: {
+    color: '#86EFAC',
+    fontSize: 11,
+    fontWeight: '800',
+    marginTop: 2,
   },
   hudBottom: {
     backgroundColor: 'rgba(9, 13, 22, 0.88)',
