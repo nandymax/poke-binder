@@ -187,6 +187,7 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
   const autoDetectIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const autoDetectBusyRef = useRef<boolean>(false);
   const savedCardIdsDuringSessionRef = useRef<Set<string>>(new Set());
+  const resetValueTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     autoSaveRef.current = autoSaveOnStop;
@@ -210,6 +211,8 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
     }).format(amountUsd);
   };
 
+  const zeroValueLabel = useMemo(() => formatMoney(0), [currency, usdToBrlRate]);
+
   const formatTimer = (totalSec: number) => {
     const mins = String(Math.floor(totalSec / 60)).padStart(2, '0');
     const secs = String(totalSec % 60).padStart(2, '0');
@@ -222,13 +225,30 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
     return language === 'pt' ? found.namePt : found.nameEn;
   };
 
+  const resetCardDisplayToZero = () => {
+    if (resetValueTimeoutRef.current !== null) {
+      clearTimeout(resetValueTimeoutRef.current);
+      resetValueTimeoutRef.current = null;
+    }
+    setDetectedCardId(null);
+  };
+
+  const scheduleValueResetAfterShow = () => {
+    if (resetValueTimeoutRef.current !== null) {
+      clearTimeout(resetValueTimeoutRef.current);
+    }
+    // Volta o valor a zero após breve exibição para não misturar com a próxima carta
+    resetValueTimeoutRef.current = setTimeout(() => {
+      setDetectedCardId(null);
+      resetValueTimeoutRef.current = null;
+    }, 1800);
+  };
+
   const hudPriceText = activeCard
     ? formatMoney(activeCard.priceUsd)
     : surpriseCandidate
     ? `${formatMoney(surpriseCandidate.priceUsd)} (Surpresa)`
-    : language === 'pt'
-    ? 'Aguardando carta...'
-    : 'Waiting for card...';
+    : zeroValueLabel;
 
   const hudTitleText = activeCard
     ? language === 'pt'
@@ -237,12 +257,12 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
     : surpriseCandidate
     ? `${surpriseCandidate.namePt} • ${surpriseCandidate.cardNumber}`
     : language === 'pt'
-    ? 'Abra o booster na frente da câmara'
-    : 'Open booster pack in front of camera';
+    ? 'Aguardando próxima carta...'
+    : 'Waiting for next card...';
 
   const hudSnapshotRef = useRef<HudSnapshot>({
     setLabel: getSetName(currentSetId),
-    valueLabel: hudPriceText,
+    valueLabel: zeroValueLabel,
     cardTitle: hudTitleText,
     cardCode: '',
   });
@@ -273,6 +293,10 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
     if (autoDetectIntervalRef.current !== null) {
       clearInterval(autoDetectIntervalRef.current);
       autoDetectIntervalRef.current = null;
+    }
+    if (resetValueTimeoutRef.current !== null) {
+      clearTimeout(resetValueTimeoutRef.current);
+      resetValueTimeoutRef.current = null;
     }
     autoDetectBusyRef.current = false;
   };
@@ -403,7 +427,7 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
 
   useEffect(() => {
     if (visible) {
-      setDetectedCardId(null);
+      resetCardDisplayToZero();
       setCandidateMatches([]);
       setSurpriseCandidate(null);
       setSurpriseNameInput('');
@@ -482,6 +506,7 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
     setDetectedCardId(card.id);
     setCandidateMatches([]);
     setSurpriseCandidate(null);
+    scheduleValueResetAfterShow();
 
     if (autoSaveRef.current && !savedCardIdsDuringSessionRef.current.has(card.id)) {
       savedCardIdsDuringSessionRef.current.add(card.id);
@@ -525,6 +550,7 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
           return;
         }
 
+        resetCardDisplayToZero();
         setCandidateMatches(ranked.slice(0, 4));
         setStatusNotice(
           language === 'pt'
@@ -533,6 +559,8 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
         );
         return;
       }
+
+      resetCardDisplayToZero();
 
       const candidateCode = extractCardNumberCandidate(recognizedText);
       const titleHint = extractTitleHint(recognizedText);
@@ -554,7 +582,7 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
         setSurprisePriceInput('0');
       }
     } catch {
-      // Silencioso para não interromper a gravação contínua
+      resetCardDisplayToZero();
     } finally {
       setIsScanning(false);
       autoDetectBusyRef.current = false;
@@ -581,13 +609,14 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
         : `Surprise card saved to binder: ${cleanName} (${formatMoney(validPrice)})`
     );
     setSurpriseCandidate(null);
+    resetCardDisplayToZero();
   };
 
   const startRecording = () => {
     setRecordedVideoUrl(null);
     setCandidateMatches([]);
     setSurpriseCandidate(null);
-    setDetectedCardId(null);
+    resetCardDisplayToZero();
     savedCardIdsDuringSessionRef.current.clear();
     cleanupRecordingTimers();
 
@@ -646,6 +675,7 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
   const stopRecording = () => {
     setIsRecording(false);
     cleanupRecordingTimers();
+    resetCardDisplayToZero();
 
     if (recorderRef.current && recorderRef.current.state !== 'inactive') {
       try {
