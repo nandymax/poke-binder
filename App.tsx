@@ -536,12 +536,12 @@ export default function App() {
 
         {/* Cabeçalho com o Logo Poké Binder */}
         <View style={styles.headerLogoContainer}>
-          <Image
-            source={require('./assets/poke-binder-header.jpeg')}
-            style={styles.headerLogo}
-            resizeMode="contain"
-          />
-        </View>
+        <Image
+          source={require('./assets/poke-binder-header.jpeg')}
+          style={styles.headerLogo}
+          resizeMode="cover"
+        />
+      </View>
 
         {/* Seletor em Lista (Dropdown) para escolher a coleção */}
         <TouchableOpacity
@@ -921,17 +921,16 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: '#000000',
     borderRadius: 12,
-    paddingVertical: 6,
-    paddingHorizontal: 12,
+    overflow: 'hidden',
     marginBottom: 10,
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.15)',
   },
   headerLogo: {
     width: '100%',
-    height: 95,
+    height: 150,
   },
-
+  
   // Estilo do Seletor em Lista (Dropdown)
   dropdownTrigger: {
     flexDirection: 'row',
