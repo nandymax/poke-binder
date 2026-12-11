@@ -302,10 +302,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
           disabled={googleLoading}
           onPress={handleGoogleLogin}
         >
-          <Text style={styles.googleIcon}>G</Text>
-          <Text style={styles.googleBtnText}>
-            {googleLoading ? 'Conectando ao Google...' : 'Entrar com Google'}
-          </Text>
+       
         </TouchableOpacity>
       </View>
     </View>
