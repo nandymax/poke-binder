@@ -876,7 +876,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
-    paddingBottom: 99,
+    paddingBottom: 100,
   },
   sessionBar: {
     flexDirection: 'row',
