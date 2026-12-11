@@ -28,16 +28,13 @@ interface AuthScreenProps {
 
 const ACCOUNTS_STORAGE_KEY = 'poke_binder_accounts_v1';
 
-// Opcional: cole aqui seu Client ID OAuth 2.0 do Google Cloud quando publicar
-const GOOGLE_CLIENT_ID = '';
-
 export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [googleLoading, setGoogleLoading] = useState(false);
 
   const readAccounts = (): StoredLocalAccount[] => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return [];
@@ -136,76 +133,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
     setError('Usuário ou senha inválidos.');
   };
 
-  const handleGoogleLogin = () => {
-    setError(null);
-
-    if (
-      Platform.OS === 'web' &&
-      typeof window !== 'undefined' &&
-      GOOGLE_CLIENT_ID
-    ) {
-      setGoogleLoading(true);
-      const scriptId = 'google-gsi-client';
-      const initGoogle = () => {
-        const g = (window as any).google;
-        if (!g?.accounts?.id) {
-          setGoogleLoading(false);
-          setError('Não foi possível carregar o login do Google.');
-          return;
-        }
-        g.accounts.id.initialize({
-          client_id: GOOGLE_CLIENT_ID,
-          callback: (response: { credential?: string }) => {
-            setGoogleLoading(false);
-            if (!response.credential) {
-              setError('Falha ao autenticar com o Google.');
-              return;
-            }
-            try {
-              const payload = JSON.parse(
-                atob(response.credential.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))
-              );
-              onAuthenticated({
-                id: `google_${payload.sub}`,
-                name: payload.name || 'Colecionador Google',
-                email: payload.email || 'google@poke-binder.app',
-                provider: 'google',
-              });
-            } catch {
-              setError('Não foi possível ler os dados da conta Google.');
-            }
-          },
-        });
-        g.accounts.id.prompt();
-      };
-
-      if (document.getElementById(scriptId)) {
-        initGoogle();
-      } else {
-        const script = document.createElement('script');
-        script.id = scriptId;
-        script.src = 'https://accounts.google.com/gsi/client';
-        script.async = true;
-        script.defer = true;
-        script.onload = initGoogle;
-        script.onerror = () => {
-          setGoogleLoading(false);
-          setError('Erro de rede ao conectar com o Google.');
-        };
-        document.head.appendChild(script);
-      }
-      return;
-    }
-
-    // Fallback imediato quando GOOGLE_CLIENT_ID ainda não foi preenchido
-    onAuthenticated({
-      id: 'google_trainer_default',
-      name: 'Treinador Google',
-      email: 'treinador@gmail.com',
-      provider: 'google',
-    });
-  };
-
   return (
     <View style={styles.screen}>
       <View style={styles.card}>
@@ -269,19 +196,33 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
           value={email}
           onChangeText={setEmail}
           autoCapitalize="none"
+          autoCorrect={false}
           keyboardType="email-address"
           placeholder="Usuário ou e-mail"
           placeholderTextColor="#9CA3AF"
         />
 
-        <TextInput
-          style={styles.input}
-          value={password}
-          onChangeText={setPassword}
-          secureTextEntry
-          placeholder="Senha"
-          placeholderTextColor="#9CA3AF"
-        />
+        <View style={styles.passwordContainer}>
+          <TextInput
+            style={styles.passwordInput}
+            value={password}
+            onChangeText={setPassword}
+            secureTextEntry={!showPassword}
+            autoCapitalize="none"
+            autoCorrect={false}
+            placeholder="Senha"
+            placeholderTextColor="#9CA3AF"
+          />
+          <TouchableOpacity
+            style={styles.toggleVisibilityBtn}
+            onPress={() => setShowPassword((prev) => !prev)}
+            accessibilityLabel={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+          >
+            <Text style={styles.toggleVisibilityText}>
+              {showPassword ? 'Ocultar' : 'Ver'}
+            </Text>
+          </TouchableOpacity>
+        </View>
 
         {error && <Text style={styles.errorText}>{error}</Text>}
 
@@ -290,10 +231,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
             {mode === 'login' ? 'Entrar no Álbum' : 'Cadastrar e Entrar'}
           </Text>
         </TouchableOpacity>
-
-        
-
-        
       </View>
     </View>
   );
@@ -378,6 +315,32 @@ const styles = StyleSheet.create({
     fontSize: 14,
     marginBottom: 10,
   },
+  passwordContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#0F172A',
+    borderWidth: 1,
+    borderColor: '#334155',
+    borderRadius: 10,
+    marginBottom: 10,
+    paddingRight: 6,
+  },
+  passwordInput: {
+    flex: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    color: '#F8FAFC',
+    fontSize: 14,
+  },
+  toggleVisibilityBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+  },
+  toggleVisibilityText: {
+    color: '#FACC15',
+    fontSize: 12,
+    fontWeight: '700',
+  },
   errorText: {
     color: '#FCA5A5',
     fontSize: 12,
@@ -395,40 +358,5 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '800',
-  },
-  dividerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginVertical: 14,
-    gap: 10,
-  },
-  dividerLine: {
-    flex: 1,
-    height: 1,
-    backgroundColor: '#334155',
-  },
-  dividerText: {
-    color: '#94A3B8',
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  googleBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#FFFFFF',
-    paddingVertical: 11,
-    borderRadius: 10,
-    gap: 10,
-  },
-  googleIcon: {
-    color: '#EA4335',
-    fontSize: 16,
-    fontWeight: '900',
-  },
-  googleBtnText: {
-    color: '#111827',
-    fontSize: 14,
-    fontWeight: '700',
   },
 });
