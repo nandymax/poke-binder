@@ -297,13 +297,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
           <View style={styles.dividerLine} />
         </View>
 
-        <TouchableOpacity
-          style={styles.googleBtn}
-          disabled={googleLoading}
-          onPress={handleGoogleLogin}
-        >
-       
-        </TouchableOpacity>
+        
       </View>
     </View>
   );
