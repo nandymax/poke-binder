@@ -928,7 +928,7 @@ const styles = StyleSheet.create({
   },
   headerLogo: {
     width: '100%',
-    height: 200,
+    height: 210,
   },
 
   // Estilo do Seletor em Lista (Dropdown)
