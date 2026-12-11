@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { AuthScreen, AuthUser } from './AuthScreen';
 import {
   SafeAreaView,
+  ScrollView,
   View,
   Text,
   TextInput,
@@ -510,151 +511,157 @@ export default function App() {
 
   return (
     <SafeAreaView style={[styles.container, setBgStyle]}>
-      {/* Barra superior de sessão */}
-      <View style={styles.sessionBar}>
-        <Text style={styles.sessionText} numberOfLines={1}>
-          {currentUser.name}
-        </Text>
-        <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout}>
-          <Text style={styles.logoutBtnText}>
-            {language === 'pt' ? 'Sair' : 'Logout'}
-          </Text>
-        </TouchableOpacity>
-      </View>
-
-      {cloudNotice && (
-        <View style={styles.cloudNoticeBox}>
-          <Text style={styles.cloudNoticeText}>{cloudNotice}</Text>
-        </View>
-      )}
-
-      {/* Cabeçalho com o Logo Poké Binder */}
-      <View style={styles.headerLogoContainer}>
-        <Image
-          source={require('./assets/poke-binder-header.jpeg')}
-          style={styles.headerLogo}
-          resizeMode="contain"
-        />
-      </View>
-
-      {/* Seletor em Lista (Dropdown) para escolher a coleção */}
-      <TouchableOpacity
-        style={styles.dropdownTrigger}
-        activeOpacity={0.8}
-        onPress={() => setIsSetPickerOpen(true)}
+      <ScrollView
+        style={styles.scrollArea}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={true}
       >
-        <View>
-          <Text style={styles.dropdownLabel}>
-            {language === 'pt' ? 'Coleção selecionada' : 'Selected set'}
+        {/* Barra superior de sessão */}
+        <View style={styles.sessionBar}>
+          <Text style={styles.sessionText} numberOfLines={1}>
+            {currentUser.name}
           </Text>
-          <Text style={styles.dropdownValue}>{setTitle}</Text>
-        </View>
-        <Text style={styles.dropdownArrow}>▾</Text>
-      </TouchableOpacity>
-
-      <View style={styles.searchBox}>
-        <TextInput
-          style={styles.searchInput}
-          value={searchQuery}
-          onChangeText={handleSearchChange}
-          placeholder={
-            language === 'pt'
-              ? 'Buscar por nome ou número (ex: Pikachu, 021, C 4)...'
-              : 'Search by name or number (e.g. Pikachu, 021, C 4)...'
-          }
-          placeholderTextColor="#6B7280"
-        />
-        {searchQuery.length > 0 && (
-          <TouchableOpacity
-            style={styles.clearBtn}
-            onPress={() => handleSearchChange('')}
-          >
-            <Text style={styles.clearBtnText}>×</Text>
+          <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout}>
+            <Text style={styles.logoutBtnText}>
+              {language === 'pt' ? 'Sair' : 'Logout'}
+            </Text>
           </TouchableOpacity>
+        </View>
+
+        {cloudNotice && (
+          <View style={styles.cloudNoticeBox}>
+            <Text style={styles.cloudNoticeText}>{cloudNotice}</Text>
+          </View>
         )}
-      </View>
 
-      <View style={styles.controls}>
+        {/* Cabeçalho com o Logo Poké Binder */}
+        <View style={styles.headerLogoContainer}>
+          <Image
+            source={require('./assets/poke-binder-header.jpeg')}
+            style={styles.headerLogo}
+            resizeMode="contain"
+          />
+        </View>
+
+        {/* Seletor em Lista (Dropdown) para escolher a coleção */}
         <TouchableOpacity
-          style={styles.btn}
-          onPress={() => toggleLangAndCurrency('pt')}
+          style={styles.dropdownTrigger}
+          activeOpacity={0.8}
+          onPress={() => setIsSetPickerOpen(true)}
         >
-          <Text style={styles.btnText}>PT-BR (R$)</Text>
+          <View>
+            <Text style={styles.dropdownLabel}>
+              {language === 'pt' ? 'Coleção selecionada' : 'Selected set'}
+            </Text>
+            <Text style={styles.dropdownValue}>{setTitle}</Text>
+          </View>
+          <Text style={styles.dropdownArrow}>▾</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity
-          style={styles.btn}
-          onPress={() => toggleLangAndCurrency('en')}
-        >
-          <Text style={styles.btnText}>EN-US ($)</Text>
-        </TouchableOpacity>
+        <View style={styles.searchBox}>
+          <TextInput
+            style={styles.searchInput}
+            value={searchQuery}
+            onChangeText={handleSearchChange}
+            placeholder={
+              language === 'pt'
+                ? 'Buscar por nome ou número (ex: Pikachu, 021, C 4)...'
+                : 'Search by name or number (e.g. Pikachu, 021, C 4)...'
+            }
+            placeholderTextColor="#6B7280"
+          />
+          {searchQuery.length > 0 && (
+            <TouchableOpacity
+              style={styles.clearBtn}
+              onPress={() => handleSearchChange('')}
+            >
+              <Text style={styles.clearBtnText}>×</Text>
+            </TouchableOpacity>
+          )}
+        </View>
 
-        <TouchableOpacity
-          style={[styles.btn, { backgroundColor: '#DC2626' }]}
-          onPress={() => setIsRecordModalOpen(true)}
-        >
-          <Text style={styles.btnText}>
-            ● {language === 'pt' ? 'Gravar Booster' : 'Record Booster'}
+        <View style={styles.controls}>
+          <TouchableOpacity
+            style={styles.btn}
+            onPress={() => toggleLangAndCurrency('pt')}
+          >
+            <Text style={styles.btnText}>PT-BR (R$)</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.btn}
+            onPress={() => toggleLangAndCurrency('en')}
+          >
+            <Text style={styles.btnText}>EN-US ($)</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.btn, { backgroundColor: '#DC2626' }]}
+            onPress={() => setIsRecordModalOpen(true)}
+          >
+            <Text style={styles.btnText}>
+              ● {language === 'pt' ? 'Gravar Booster' : 'Record Booster'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        <View style={styles.summary}>
+          <Text style={styles.summaryText}>
+            {language === 'pt' ? 'Obtidas' : 'Owned'}: {ownedCount}/{baseSetCards.length}
           </Text>
-        </TouchableOpacity>
-      </View>
-
-      <View style={styles.summary}>
-        <Text style={styles.summaryText}>
-          {language === 'pt' ? 'Obtidas' : 'Owned'}: {ownedCount}/{baseSetCards.length}
-        </Text>
-        <Text style={styles.summaryText}>
-          {language === 'pt' ? 'Valor na coleção' : 'Collection value'}:{' '}
-          {formatMoney(ownedValueUsd)}
-        </Text>
-      </View>
-
-      {filteredSetCards.length === 0 ? (
-        <View style={styles.emptyBox}>
-          <Text style={styles.emptyText}>
-            {language === 'pt'
-              ? 'Nenhuma carta encontrada para essa busca.'
-              : 'No cards found for this search.'}
+          <Text style={styles.summaryText}>
+            {language === 'pt' ? 'Valor na coleção' : 'Collection value'}:{' '}
+            {formatMoney(ownedValueUsd)}
           </Text>
         </View>
-      ) : (
-        <BinderGrid
-          cards={filteredSetCards}
-          page={page}
-          language={language}
-          currency={currency}
-          usdToBrlRate={usdToBrlRate}
-          onToggleOwned={handleToggleOwned}
-          onUploadImage={handleUploadCardImage}
-          onSelectCard={(card) => setSelectedCardId(card.id)}
-        />
-      )}
 
-      <View style={styles.pagination}>
-        <TouchableOpacity
-          style={styles.pageBtn}
-          disabled={page === 0}
-          onPress={() => setPage((p) => Math.max(0, p - 1))}
-        >
-          <Text style={styles.btnText}>
-            {'<'} {language === 'pt' ? 'Anterior' : 'Prev'}
+        {filteredSetCards.length === 0 ? (
+          <View style={styles.emptyBox}>
+            <Text style={styles.emptyText}>
+              {language === 'pt'
+                ? 'Nenhuma carta encontrada para essa busca.'
+                : 'No cards found for this search.'}
+            </Text>
+          </View>
+        ) : (
+          <BinderGrid
+            cards={filteredSetCards}
+            page={page}
+            language={language}
+            currency={currency}
+            usdToBrlRate={usdToBrlRate}
+            onToggleOwned={handleToggleOwned}
+            onUploadImage={handleUploadCardImage}
+            onSelectCard={(card) => setSelectedCardId(card.id)}
+          />
+        )}
+
+        <View style={styles.pagination}>
+          <TouchableOpacity
+            style={styles.pageBtn}
+            disabled={page === 0}
+            onPress={() => setPage((p) => Math.max(0, p - 1))}
+          >
+            <Text style={styles.btnText}>
+              {'<'} {language === 'pt' ? 'Anterior' : 'Prev'}
+            </Text>
+          </TouchableOpacity>
+
+          <Text style={styles.pageInfo}>
+            {language === 'pt' ? 'Página' : 'Page'} {page + 1} / {totalPages}
           </Text>
-        </TouchableOpacity>
 
-        <Text style={styles.pageInfo}>
-          {language === 'pt' ? 'Página' : 'Page'} {page + 1} / {totalPages}
-        </Text>
-
-        <TouchableOpacity
-          style={styles.pageBtn}
-          disabled={page >= totalPages - 1}
-          onPress={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
-        >
-          <Text style={styles.btnText}>
-            {language === 'pt' ? 'Próxima' : 'Next'} {'>'}
-          </Text>
-        </TouchableOpacity>
-      </View>
+          <TouchableOpacity
+            style={styles.pageBtn}
+            disabled={page >= totalPages - 1}
+            onPress={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+          >
+            <Text style={styles.btnText}>
+              {language === 'pt' ? 'Próxima' : 'Next'} {'>'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </ScrollView>
 
       {/* Modal de Gravação de Abertura de Booster */}
       <RecordBinderModal
@@ -854,7 +861,22 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, padding: 14 },
+  container: {
+    flex: 1,
+    padding: 14,
+    ...(Platform.OS === 'web'
+      ? ({
+          minHeight: '100vh',
+          overflowY: 'auto',
+        } as any)
+      : {}),
+  },
+  scrollArea: {
+    flex: 1,
+  },
+  scrollContent: {
+    paddingBottom: 28,
+  },
   sessionBar: {
     flexDirection: 'row',
     justifyContent: 'space-between',

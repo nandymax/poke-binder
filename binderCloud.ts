@@ -5,6 +5,7 @@ export interface CloudBinderCardRow {
   card_id: string;
   is_surprise: boolean;
   surprise_data: (SurpriseCardDraft & {
+    id?: string;
     setId?: string;
     albumSlot?: number;
     cardCode?: string;
