@@ -9,7 +9,6 @@ import {
   StyleSheet,
   Platform,
 } from 'react-native';
-import { CameraView, useCameraPermissions } from 'expo-camera';
 import { createWorker } from 'tesseract.js';
 import { CARD_SETS } from './mockCards';
 import {
@@ -162,7 +161,6 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
   onSaveCardToAlbum,
   onAddSurpriseCardToAlbum,
 }) => {
-  const [permission, requestPermission] = useCameraPermissions();
   const [detectedCardId, setDetectedCardId] = useState<string | null>(null);
   const [boosterTotalUsd, setBoosterTotalUsd] = useState<number>(0);
   const [candidateMatches, setCandidateMatches] = useState<ScoredCardMatch[]>([]);
@@ -340,8 +338,10 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
 
     const snap = hudSnapshotRef.current;
 
+    // 1. Frame da câmera
     ctx.drawImage(videoEl, 0, 0, width, height);
 
+    // 2. Faixa superior: foco no valor da carta atual + total do booster
     const topBarHeight = Math.max(74, Math.round(height * 0.15));
     const topBarY = 12;
 
@@ -367,6 +367,7 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
       topBarY + Math.round(topBarHeight * 0.84)
     );
 
+    // 3. Faixa inferior: nome da coleção + carta/código
     const hasCardDetails = Boolean(activeCard || surpriseCandidate);
     const bottomBarHeight = hasCardDetails
       ? Math.max(64, Math.round(height * 0.13))
@@ -413,31 +414,6 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
       streamRef.current = null;
     }
     setCameraActive(false);
-  };
-
-  const startCameraNative = async () => {
-    setCameraError(null);
-    try {
-      const granted =
-        permission?.granted || (await requestPermission())?.granted;
-      if (!granted) {
-        setCameraError(
-          language === 'pt'
-            ? 'Permissão de câmera negada. Ative nas configurações do Android.'
-            : 'Camera permission denied. Enable it in Android settings.'
-        );
-        setCameraActive(false);
-        return;
-      }
-      setCameraActive(true);
-    } catch {
-      setCameraError(
-        language === 'pt'
-          ? 'Não foi possível iniciar a câmera no Android.'
-          : 'Could not start camera on Android.'
-      );
-      setCameraActive(false);
-    }
   };
 
   const startCameraWeb = async () => {
@@ -490,12 +466,7 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
       setRecordedVideoUrl(null);
       savedCardIdsDuringSessionRef.current.clear();
       countedCardIdsInBoosterRef.current.clear();
-
-      if (Platform.OS === 'web') {
-        void startCameraWeb();
-      } else {
-        void startCameraNative();
-      }
+      startCameraWeb();
     } else {
       if (isRecording) {
         stopRecording();
@@ -794,8 +765,6 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
                   } as any
                 }
               />
-            ) : Platform.OS !== 'web' && permission?.granted && cameraActive ? (
-              <CameraView facing="back" style={StyleSheet.absoluteFill} />
             ) : activeCard ? (
               <Image
                 source={{ uri: activeCard.imageUrl }}
@@ -1068,7 +1037,7 @@ const styles = StyleSheet.create({
   hudBottom: {
     backgroundColor: 'rgba(9, 13, 22, 0.88)',
     paddingHorizontal: 10,
-    paddingVertical: 7,
+    paddingVertical: 6,
     borderRadius: 8,
     zIndex: 2,
   },
@@ -1083,20 +1052,18 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   hudCardMeta: {
-    color: '#E5E7EB',
+    color: '#D1D5DB',
     fontSize: 11,
-    marginTop: 2,
   },
   errorText: {
-    color: '#B91C1C',
-    fontSize: 12,
-    fontWeight: '600',
+    fontSize: 11,
+    color: '#B45309',
     marginBottom: 8,
   },
   savedBanner: {
     backgroundColor: '#ECFDF5',
+    borderColor: '#10B981',
     borderWidth: 1,
-    borderColor: '#A7F3D0',
     borderRadius: 8,
     padding: 8,
     marginBottom: 8,
@@ -1104,27 +1071,25 @@ const styles = StyleSheet.create({
   savedBannerText: {
     color: '#065F46',
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   candidatesBox: {
+    backgroundColor: '#EFF6FF',
+    borderColor: '#93C5FD',
     borderWidth: 1,
-    borderColor: '#E5E7EB',
     borderRadius: 8,
-    padding: 6,
+    padding: 8,
     marginBottom: 8,
-    gap: 4,
-    backgroundColor: '#F9FAFB',
   },
   candidateRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    backgroundColor: '#FFFFFF',
     paddingVertical: 6,
     paddingHorizontal: 8,
-    backgroundColor: '#FFFFFF',
     borderRadius: 6,
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
+    marginBottom: 4,
   },
   candidateName: {
     flex: 1,
@@ -1136,27 +1101,27 @@ const styles = StyleSheet.create({
   candidatePrice: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#0F766E',
+    color: '#065F46',
   },
   surpriseBox: {
     backgroundColor: '#FFFBEB',
+    borderColor: '#F59E0B',
     borderWidth: 1,
-    borderColor: '#FCD34D',
     borderRadius: 8,
     padding: 8,
     marginBottom: 8,
   },
   surpriseTitle: {
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: '800',
     color: '#92400E',
     marginBottom: 6,
   },
   surpriseInput: {
     borderWidth: 1,
-    borderColor: '#D1D5DB',
-    borderRadius: 6,
+    borderColor: '#FCD34D',
     backgroundColor: '#FFFFFF',
+    borderRadius: 6,
     paddingHorizontal: 8,
     paddingVertical: 6,
     fontSize: 12,
@@ -1165,30 +1130,30 @@ const styles = StyleSheet.create({
   },
   surpriseRow: {
     flexDirection: 'row',
-    alignItems: 'center',
     gap: 8,
+    alignItems: 'center',
   },
   surpriseSaveBtn: {
-    backgroundColor: '#059669',
-    paddingHorizontal: 10,
+    backgroundColor: '#D97706',
     paddingVertical: 8,
+    paddingHorizontal: 10,
     borderRadius: 6,
   },
   recordControls: {
     flexDirection: 'row',
-    gap: 8,
+    marginBottom: 4,
   },
   recordBtn: {
     flex: 1,
     backgroundColor: '#DC2626',
-    paddingVertical: 10,
+    paddingVertical: 11,
     borderRadius: 8,
     alignItems: 'center',
   },
   stopBtn: {
     flex: 1,
-    backgroundColor: '#111827',
-    paddingVertical: 10,
+    backgroundColor: '#374151',
+    paddingVertical: 11,
     borderRadius: 8,
     alignItems: 'center',
   },
@@ -1201,14 +1166,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    backgroundColor: '#EFF6FF',
+    padding: 8,
+    borderRadius: 8,
     marginTop: 8,
-    paddingTop: 8,
-    borderTopWidth: 1,
-    borderTopColor: '#E5E7EB',
   },
   videoReadyText: {
     fontSize: 12,
+    color: '#1E3A8A',
     fontWeight: '600',
-    color: '#374151',
   },
 });

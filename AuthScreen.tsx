@@ -7,7 +7,6 @@ import {
   StyleSheet,
   Platform,
 } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export interface AuthUser {
   id: string;
@@ -39,31 +38,28 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [googleLoading, setGoogleLoading] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
 
-  const readAccounts = async (): Promise<StoredLocalAccount[]> => {
+  const readAccounts = (): StoredLocalAccount[] => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return [];
     try {
-      const raw = await AsyncStorage.getItem(ACCOUNTS_STORAGE_KEY);
-      if (!raw) return [];
-      const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? (parsed as StoredLocalAccount[]) : [];
+      const raw = window.localStorage.getItem(ACCOUNTS_STORAGE_KEY);
+      return raw ? (JSON.parse(raw) as StoredLocalAccount[]) : [];
     } catch {
       return [];
     }
   };
 
-  const writeAccounts = async (list: StoredLocalAccount[]): Promise<void> => {
+  const writeAccounts = (list: StoredLocalAccount[]) => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
     try {
-      await AsyncStorage.setItem(ACCOUNTS_STORAGE_KEY, JSON.stringify(list));
+      window.localStorage.setItem(ACCOUNTS_STORAGE_KEY, JSON.stringify(list));
     } catch {
-      // Ignora erro de escrita no storage
+      // Ignora erro de quota
     }
   };
 
-  const handleLocalSubmit = async () => {
-    if (submitting) return;
+  const handleLocalSubmit = () => {
     setError(null);
-
     const cleanEmail = email.trim().toLowerCase();
     const cleanPassword = password.trim();
 
@@ -72,77 +68,72 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
       return;
     }
 
-    setSubmitting(true);
-    try {
-      const accounts = await readAccounts();
+    const accounts = readAccounts();
 
-      if (mode === 'register') {
-        const displayName = name.trim() || cleanEmail.split('@')[0];
-        if (cleanPassword.length < 4) {
-          setError('A senha precisa ter pelo menos 4 caracteres.');
-          return;
-        }
-
-        const exists = accounts.some((acc) => acc.email === cleanEmail);
-        if (exists) {
-          setError('Este usuário/e-mail já está cadastrado. Faça login.');
-          return;
-        }
-
-        const newAcc: StoredLocalAccount = {
-          id: `local_${Date.now()}`,
-          name: displayName,
-          email: cleanEmail,
-          password: cleanPassword,
-        };
-        await writeAccounts([...accounts, newAcc]);
-
-        onAuthenticated({
-          id: newAcc.id,
-          name: newAcc.name,
-          email: newAcc.email,
-          provider: 'local',
-        });
+    if (mode === 'register') {
+      const displayName = name.trim() || cleanEmail.split('@')[0];
+      if (cleanPassword.length < 4) {
+        setError('A senha precisa ter pelo menos 4 caracteres.');
         return;
       }
 
-      // Modo Login
-      const matched = accounts.find(
-        (acc) => acc.email === cleanEmail && acc.password === cleanPassword
-      );
-
-      if (matched) {
-        onAuthenticated({
-          id: matched.id,
-          name: matched.name,
-          email: matched.email,
-          provider: 'local',
-        });
+      const exists = accounts.some((acc) => acc.email === cleanEmail);
+      if (exists) {
+        setError('Este usuário/e-mail já está cadastrado. Faça login.');
         return;
       }
 
-      // Se ainda não existe nenhuma conta salva, cria automaticamente no primeiro acesso
-      if (accounts.length === 0) {
-        const firstAcc: StoredLocalAccount = {
-          id: `local_${Date.now()}`,
-          name: cleanEmail.split('@')[0],
-          email: cleanEmail,
-          password: cleanPassword,
-        };
-        await writeAccounts([firstAcc]);
-        onAuthenticated({
-          id: firstAcc.id,
-          name: firstAcc.name,
-          email: firstAcc.email,
-          provider: 'local',
-        });
-        return;
-      }
+      const newAcc: StoredLocalAccount = {
+        id: `local_${Date.now()}`,
+        name: displayName,
+        email: cleanEmail,
+        password: cleanPassword,
+      };
+      writeAccounts([...accounts, newAcc]);
 
-      setError('Usuário ou senha inválidos.');
-    } finally {
-      setSubmitting(false);
+      onAuthenticated({
+        id: newAcc.id,
+        name: newAcc.name,
+        email: newAcc.email,
+        provider: 'local',
+      });
+      return;
     }
+
+    // Modo Login
+    const matched = accounts.find(
+      (acc) => acc.email === cleanEmail && acc.password === cleanPassword
+    );
+
+    if (matched) {
+      onAuthenticated({
+        id: matched.id,
+        name: matched.name,
+        email: matched.email,
+        provider: 'local',
+      });
+      return;
+    }
+
+    // Se ainda não existe nenhuma conta salva no navegador, cria automaticamente no primeiro acesso
+    if (accounts.length === 0) {
+      const firstAcc: StoredLocalAccount = {
+        id: `local_${Date.now()}`,
+        name: cleanEmail.split('@')[0],
+        email: cleanEmail,
+        password: cleanPassword,
+      };
+      writeAccounts([firstAcc]);
+      onAuthenticated({
+        id: firstAcc.id,
+        name: firstAcc.name,
+        email: firstAcc.email,
+        provider: 'local',
+      });
+      return;
+    }
+
+    setError('Usuário ou senha inválidos.');
   };
 
   const handleGoogleLogin = () => {
@@ -151,7 +142,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
     if (
       Platform.OS === 'web' &&
       typeof window !== 'undefined' &&
-      typeof document !== 'undefined' &&
       GOOGLE_CLIENT_ID
     ) {
       setGoogleLoading(true);
@@ -173,12 +163,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
             }
             try {
               const payload = JSON.parse(
-                atob(
-                  response.credential
-                    .split('.')[1]
-                    .replace(/-/g, '+')
-                    .replace(/_/g, '/')
-                )
+                atob(response.credential.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))
               );
               onAuthenticated({
                 id: `google_${payload.sub}`,
@@ -212,6 +197,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
       return;
     }
 
+    // Fallback imediato quando GOOGLE_CLIENT_ID ainda não foi preenchido
     onAuthenticated({
       id: 'google_trainer_default',
       name: 'Treinador Google',
@@ -299,17 +285,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
 
         {error && <Text style={styles.errorText}>{error}</Text>}
 
-        <TouchableOpacity
-          style={[styles.primaryBtn, submitting && { opacity: 0.7 }]}
-          disabled={submitting}
-          onPress={handleLocalSubmit}
-        >
+        <TouchableOpacity style={styles.primaryBtn} onPress={handleLocalSubmit}>
           <Text style={styles.primaryBtnText}>
-            {submitting
-              ? 'Aguarde...'
-              : mode === 'login'
-              ? 'Entrar no Álbum'
-              : 'Cadastrar e Entrar'}
+            {mode === 'login' ? 'Entrar no Álbum' : 'Cadastrar e Entrar'}
           </Text>
         </TouchableOpacity>
 
@@ -321,7 +299,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
 
         <TouchableOpacity
           style={styles.googleBtn}
-          disabled={googleLoading || submitting}
+          disabled={googleLoading}
           onPress={handleGoogleLogin}
         >
           <Text style={styles.googleIcon}>G</Text>
@@ -337,6 +315,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
+    minHeight: '100vh' as any,
     backgroundColor: '#0F172A',
     justifyContent: 'center',
     alignItems: 'center',

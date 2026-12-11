@@ -10,10 +10,6 @@
       "supportsTablet": true
     },
     "android": {
-      "package": "com.nandymax.tempapp",
-      "permissions": [
-        "CAMERA"
-      ],
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -24,14 +20,6 @@
     },
     "web": {
       "favicon": "./assets/favicon.png"
-    },
-    "extra": {
-      "eas": {
-        "projectId": "028f8e05-18ff-4a05-81e1-25b17e55108c"
-      }
-    },
-    "plugins": [
-      "expo-status-bar"
-    ]
+    }
   }
 }
