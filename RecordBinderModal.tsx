@@ -47,11 +47,6 @@ interface HudSnapshot {
   cardCode: string;
 }
 
-// Configure aqui o seu endpoint de OCR/visão para o APK Android (ex.: https://seu-servidor/ocr)
-const NATIVE_OCR_ENDPOINT = 'https://didactic-space-sniffle-xrpjxp9w7prcpwv-5000.app.github.dev/ocr';
-const NATIVE_DETECT_INTERVAL_MS = 3500;
-const WEB_DETECT_INTERVAL_MS = 2200;
-
 const normalizeText = (value: string) =>
   value
     .toLowerCase()
@@ -185,7 +180,6 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
   const [surpriseNameInput, setSurpriseNameInput] = useState('');
   const [surprisePriceInput, setSurprisePriceInput] = useState('0');
 
-  const nativeCameraRef = useRef<CameraView | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -280,7 +274,7 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
     : surpriseCandidate
     ? `${surpriseCandidate.namePt} • ${surpriseCandidate.cardNumber}`
     : language === 'pt'
-    ? 'A aguardar próxima carta...'
+    ? 'Aguardando próxima carta...'
     : 'Waiting for next card...';
 
   const hudSnapshotRef = useRef<HudSnapshot>({
@@ -429,7 +423,7 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
       if (!granted) {
         setCameraError(
           language === 'pt'
-            ? 'Permissão de câmara negada. Ative nas definições do Android.'
+            ? 'Permissão de câmera negada. Ative nas configurações do Android.'
             : 'Camera permission denied. Enable it in Android settings.'
         );
         setCameraActive(false);
@@ -439,7 +433,7 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
     } catch {
       setCameraError(
         language === 'pt'
-          ? 'Não foi possível iniciar a câmara no Android.'
+          ? 'Não foi possível iniciar a câmera no Android.'
           : 'Could not start camera on Android.'
       );
       setCameraActive(false);
@@ -568,22 +562,6 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
     return canvas.toDataURL('image/jpeg', enhanceForOcr ? 0.86 : 0.8);
   };
 
-  const recognizeNativePhotoText = async (base64Image?: string): Promise<string> => {
-    if (!base64Image || !NATIVE_OCR_ENDPOINT) return '';
-    try {
-      const response = await fetch(NATIVE_OCR_ENDPOINT, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ imageBase64: base64Image }),
-      });
-      if (!response.ok) return '';
-      const data = await response.json();
-      return typeof data?.text === 'string' ? data.text : '';
-    } catch {
-      return '';
-    }
-  };
-
   const commitMatchedCard = (card: PokemonCardItem, frameUri?: string) => {
     setDetectedCardId(card.id);
     setCandidateMatches([]);
@@ -600,98 +578,70 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
     const setName = getSetName(card.setId);
     setStatusNotice(
       language === 'pt'
-        ? `Guardada no álbum: ${cardName} (${setName}) • ${formatMoney(card.priceUsd)}`
+        ? `Salva no álbum: ${cardName} (${setName}) • ${formatMoney(card.priceUsd)}`
         : `Saved to binder: ${cardName} (${setName}) • ${formatMoney(card.priceUsd)}`
     );
   };
 
-  const applyRecognizedText = (
-    recognizedText: string,
-    displayFrameUri?: string,
-    ocrFrameUri?: string
-  ) => {
-    const ranked = rankCardsFromOcrText(recognizedText, cards, currentSetId);
-    const topMatch = ranked[0];
-    const runnerUp = ranked[1];
-
-    if (topMatch && topMatch.nameScore >= 40) {
-      const hasCloseSameNameRival =
-        runnerUp &&
-        runnerUp.nameScore >= 40 &&
-        topMatch.score - runnerUp.score < 20;
-
-      if (!hasCloseSameNameRival) {
-        commitMatchedCard(topMatch.card, displayFrameUri ?? ocrFrameUri);
-        return;
-      }
-
-      resetCardDisplayToZero();
-      setCandidateMatches(ranked.slice(0, 4));
-      setStatusNotice(
-        language === 'pt'
-          ? 'Mais de uma versão encontrada — toque na carta certa abaixo:'
-          : 'Multiple versions found — tap the right card below:'
-      );
-      return;
-    }
-
-    resetCardDisplayToZero();
-
-    const candidateCode = extractCardNumberCandidate(recognizedText);
-    const titleHint = extractTitleHint(recognizedText);
-    if ((titleHint || candidateCode) && !surpriseCandidate) {
-      const defaultName = titleHint
-        ? `Carta Surpresa (${titleHint})`
-        : `Carta Surpresa (${candidateCode})`;
-
-      setSurpriseCandidate({
-        namePt: defaultName,
-        nameEn: titleHint
-          ? `Surprise Card (${titleHint})`
-          : `Surprise Card (${candidateCode})`,
-        cardNumber: candidateCode ?? 'SURPRESA',
-        priceUsd: 0,
-        imageUrl: displayFrameUri ?? ocrFrameUri ?? '',
-      });
-      setSurpriseNameInput(defaultName);
-      setSurprisePriceInput('0');
-    }
-  };
-
   const runAutoDetectionTick = async () => {
-    if (autoDetectBusyRef.current) return;
+    if (autoDetectBusyRef.current || Platform.OS !== 'web') return;
+    const displayFrameUri = captureVideoFrame(false);
+    const ocrFrameUri = captureVideoFrame(true);
+    if (!ocrFrameUri) return;
 
     autoDetectBusyRef.current = true;
     setIsScanning(true);
 
     try {
-      if (Platform.OS === 'web') {
-        const displayFrameUri = captureVideoFrame(false);
-        const ocrFrameUri = captureVideoFrame(true);
-        if (!ocrFrameUri) return;
+      const worker = await getOcrWorker();
+      const result = await worker.recognize(ocrFrameUri);
+      const recognizedText = result?.data?.text ?? '';
+      const ranked = rankCardsFromOcrText(recognizedText, cards, currentSetId);
+      const topMatch = ranked[0];
+      const runnerUp = ranked[1];
 
-        const worker = await getOcrWorker();
-        const result = await worker.recognize(ocrFrameUri);
-        const recognizedText = result?.data?.text ?? '';
-        applyRecognizedText(recognizedText, displayFrameUri, ocrFrameUri);
+      if (topMatch && topMatch.nameScore >= 40) {
+        const hasCloseSameNameRival =
+          runnerUp &&
+          runnerUp.nameScore >= 40 &&
+          topMatch.score - runnerUp.score < 20;
+
+        if (!hasCloseSameNameRival) {
+          commitMatchedCard(topMatch.card, displayFrameUri ?? ocrFrameUri);
+          return;
+        }
+
+        resetCardDisplayToZero();
+        setCandidateMatches(ranked.slice(0, 4));
+        setStatusNotice(
+          language === 'pt'
+            ? 'Mais de uma versão encontrada — toque na carta certa abaixo:'
+            : 'Multiple versions found — tap the right card below:'
+        );
         return;
       }
 
-      if (!nativeCameraRef.current || !permission?.granted || !cameraActive) {
-        return;
+      resetCardDisplayToZero();
+
+      const candidateCode = extractCardNumberCandidate(recognizedText);
+      const titleHint = extractTitleHint(recognizedText);
+      if ((titleHint || candidateCode) && !surpriseCandidate) {
+        const defaultName = titleHint
+          ? `Carta Surpresa (${titleHint})`
+          : `Carta Surpresa (${candidateCode})`;
+
+        setSurpriseCandidate({
+          namePt: defaultName,
+          nameEn: titleHint
+            ? `Surprise Card (${titleHint})`
+            : `Surprise Card (${candidateCode})`,
+          cardNumber: candidateCode ?? 'SURPRESA',
+          priceUsd: 0,
+          imageUrl: displayFrameUri ?? ocrFrameUri,
+        });
+        setSurpriseNameInput(defaultName);
+        setSurprisePriceInput('0');
       }
-
-      const photo = await nativeCameraRef.current.takePictureAsync({
-        quality: 0.65,
-        base64: true,
-        skipProcessing: true,
-      });
-      if (!photo?.uri) return;
-
-      const recognizedText = await recognizeNativePhotoText(photo.base64);
-      if (!recognizedText) return;
-
-      applyRecognizedText(recognizedText, photo.uri, photo.uri);
     } catch {
       resetCardDisplayToZero();
     } finally {
@@ -718,7 +668,7 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
 
     setStatusNotice(
       language === 'pt'
-        ? `Carta surpresa guardada no álbum: ${cleanName} (${formatMoney(validPrice)})`
+        ? `Carta surpresa salva no álbum: ${cleanName} (${formatMoney(validPrice)})`
         : `Surprise card saved to binder: ${cleanName} (${formatMoney(validPrice)})`
     );
     setSurpriseCandidate(null);
@@ -737,7 +687,7 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
 
     setStatusNotice(
       language === 'pt'
-        ? 'A gravar abertura do booster... toque em Parar Gravação quando terminar.'
+        ? 'Gravando abertura do booster... toque em Parar Gravação quando terminar.'
         : 'Recording booster opening... tap Stop Recording when finished.'
     );
     setSecondsElapsed(0);
@@ -780,16 +730,11 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
 
         autoDetectIntervalRef.current = setInterval(() => {
           void runAutoDetectionTick();
-        }, WEB_DETECT_INTERVAL_MS);
+        }, 2200);
       } catch {
         cleanupRecordingTimers();
       }
-      return;
     }
-
-    autoDetectIntervalRef.current = setInterval(() => {
-      void runAutoDetectionTick();
-    }, NATIVE_DETECT_INTERVAL_MS);
   };
 
   const stopRecording = () => {
@@ -850,11 +795,7 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
                 }
               />
             ) : Platform.OS !== 'web' && permission?.granted && cameraActive ? (
-              <CameraView
-                ref={nativeCameraRef}
-                facing="back"
-                style={StyleSheet.absoluteFill}
-              />
+              <CameraView facing="back" style={StyleSheet.absoluteFill} />
             ) : activeCard ? (
               <Image
                 source={{ uri: activeCard.imageUrl }}
@@ -968,7 +909,7 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
                   onPress={handleConfirmSurpriseSave}
                 >
                   <Text style={styles.btnText}>
-                    {language === 'pt' ? '+ Guardar Surpresa' : '+ Save Surprise'}
+                    {language === 'pt' ? '+ Salvar Surpresa' : '+ Save Surprise'}
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -1008,7 +949,7 @@ export const RecordBinderModal: React.FC<RecordBinderModalProps> = ({
                 style={{ color: '#1D4ED8', fontWeight: 700, fontSize: 12 }}
               >
                 {language === 'pt'
-                  ? 'Transferir vídeo (.webm)'
+                  ? 'Baixar vídeo (.webm)'
                   : 'Download video (.webm)'}
               </a>
             </View>
