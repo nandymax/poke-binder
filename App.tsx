@@ -511,10 +511,11 @@ export default function App() {
 
   return (
     <SafeAreaView style={[styles.container, setBgStyle]}>
-      <ScrollView
+     <ScrollView
         style={styles.scrollArea}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[styles.scrollContent, { flexGrow: 1 }]}
         showsVerticalScrollIndicator={true}
+        keyboardShouldPersistTaps="handled"
       >
         {/* Barra superior de sessão */}
         <View style={styles.sessionBar}>
@@ -875,7 +876,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
-    paddingBottom: 28,
+    paddingBottom: 96,
   },
   sessionBar: {
     flexDirection: 'row',
