@@ -928,9 +928,9 @@ const styles = StyleSheet.create({
   },
   headerLogo: {
     width: '100%',
-    height: 150,
+    height: 100,
   },
-  
+
   // Estilo do Seletor em Lista (Dropdown)
   dropdownTrigger: {
     flexDirection: 'row',
