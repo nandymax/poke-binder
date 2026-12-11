@@ -26,6 +26,11 @@ export const CARD_SETS: CardSet[] = [
     namePt: 'Megaevolução — Heróis Excelsos',
     nameEn: 'Mega Evolution — Ascended Heroes',
   },
+  {
+    id: 'fogo-fantasmagorico',
+    namePt: 'Megaevolução — Fogo Fantasmagórico',
+    nameEn: 'Mega Evolution — Phantasmal Flames',
+  },
 ];
 
 // Taxa base usada no App.tsx para converter os preços do mercado brasileiro em USD base
@@ -107,7 +112,7 @@ const OFFICIAL_30TH_ENTRIES: OfficialEntry[] = [
   { code: '028', namePt: 'Pikachu', priceBrl: 1.50 },
   { code: '029', namePt: 'Pikachu', priceBrl: 1.50 },
   { code: '030', namePt: 'Pikachu', priceBrl: 1.50 },
-  { code: '031', namePt: 'Pikachu', priceBrl: 1.50 },
+  { code: '031', namePt: 1.50 as unknown as string, priceBrl: 1.50 },
   { code: '032', namePt: 'Pikachu', priceBrl: 1.50 },
   { code: '033', namePt: 'Pikachu', priceBrl: 1.50 },
   { code: '034', namePt: 'Pikachu', priceBrl: 1.50 },
@@ -857,8 +862,150 @@ const OFFICIAL_ASCENDED_HEROES_ENTRIES: OfficialEntry[] = [
   { code: '295', namePt: 'Mega Dragonite ex (HR)', priceBrl: 420.00 },
 ];
 
+// =========================================================================
+// ME02 — Megaevolução — Fogo Fantasmagórico (130 cartas)
+// =========================================================================
+const OFFICIAL_PHANTASMAL_FLAMES_ENTRIES: OfficialEntry[] = [
+  // Base / Treinadores / Energia (001 a 094)
+  { code: '001', namePt: 'Oddish', priceBrl: 0.45 },
+  { code: '002', namePt: 'Gloom', priceBrl: 0.65 },
+  { code: '003', namePt: 'Vileplume', priceBrl: 1.00 },
+  { code: '004', namePt: 'Mega Heracross ex', priceBrl: 9.00 },
+  { code: '005', namePt: 'Lotad', priceBrl: 0.45 },
+  { code: '006', namePt: 'Lombre', priceBrl: 0.65 },
+  { code: '007', namePt: 'Ludicolo', priceBrl: 1.00 },
+  { code: '008', namePt: 'Genesect', priceBrl: 1.40 },
+  { code: '009', namePt: 'Nymble', priceBrl: 0.45 },
+  { code: '010', namePt: 'Lokix', priceBrl: 0.85 },
+  { code: '011', namePt: 'Charmander', priceBrl: 0.80 },
+  { code: '012', namePt: 'Charmeleon', priceBrl: 1.10 },
+  { code: '013', namePt: 'Mega Charizard X ex', priceBrl: 18.00 },
+  { code: '014', namePt: 'Moltres', priceBrl: 1.80 },
+  { code: '015', namePt: 'Darumaka', priceBrl: 0.45 },
+  { code: '016', namePt: 'Darmanitan', priceBrl: 0.90 },
+  { code: '017', namePt: 'Reshiram', priceBrl: 1.80 },
+  { code: '018', namePt: 'Oricorio ex', priceBrl: 4.50 },
+  { code: '019', namePt: 'Charcadet', priceBrl: 0.55 },
+  { code: '020', namePt: 'Ceruledge', priceBrl: 1.40 },
+  { code: '021', namePt: 'Seel', priceBrl: 0.45 },
+  { code: '022', namePt: 'Dewgong', priceBrl: 0.85 },
+  { code: '023', namePt: 'Swinub', priceBrl: 0.45 },
+  { code: '024', namePt: 'Piloswine', priceBrl: 0.65 },
+  { code: '025', namePt: 'Mamoswine', priceBrl: 1.10 },
+  { code: '026', namePt: 'Suicune', priceBrl: 1.80 },
+  { code: '027', namePt: 'Piplup', priceBrl: 0.55 },
+  { code: '028', namePt: 'Prinplup', priceBrl: 0.75 },
+  { code: '029', namePt: 'Rotom ex', priceBrl: 5.00 },
+  { code: '030', namePt: 'Yamper', priceBrl: 0.50 },
+  { code: '031', namePt: 'Boltund', priceBrl: 0.90 },
+  { code: '032', namePt: 'Pawmi', priceBrl: 0.45 },
+  { code: '033', namePt: 'Pawmo', priceBrl: 0.65 },
+  { code: '034', namePt: 'Pawmot', priceBrl: 1.00 },
+  { code: '035', namePt: 'Misdreavus', priceBrl: 0.50 },
+  { code: '036', namePt: 'Mismagius ex', priceBrl: 5.00 },
+  { code: '037', namePt: 'Snubbull', priceBrl: 0.45 },
+  { code: '038', namePt: 'Granbull', priceBrl: 0.85 },
+  { code: '039', namePt: 'Cresselia', priceBrl: 1.30 },
+  { code: '040', namePt: 'Meloetta', priceBrl: 1.30 },
+  { code: '041', namePt: 'Mega Diancie ex', priceBrl: 9.50 },
+  { code: '042', namePt: 'Mimikyu', priceBrl: 1.20 },
+  { code: '043', namePt: 'Milcery', priceBrl: 0.45 },
+  { code: '044', namePt: 'Alcremie', priceBrl: 0.90 },
+  { code: '045', namePt: 'Zacian', priceBrl: 1.50 },
+  { code: '046', namePt: 'Bramblin', priceBrl: 0.45 },
+  { code: '047', namePt: 'Brambleghast', priceBrl: 0.85 },
+  { code: '048', namePt: 'Tauros de Paldea', priceBrl: 0.85 },
+  { code: '049', namePt: 'Gligar', priceBrl: 0.45 },
+  { code: '050', namePt: 'Gliscor', priceBrl: 0.90 },
+  { code: '051', namePt: 'Trapinch', priceBrl: 0.45 },
+  { code: '052', namePt: 'Vibrava', priceBrl: 0.65 },
+  { code: '053', namePt: 'Flygon', priceBrl: 1.10 },
+  { code: '054', namePt: 'Gastly', priceBrl: 0.65 },
+  { code: '055', namePt: 'Haunter', priceBrl: 0.90 },
+  { code: '056', namePt: 'Mega Gengar ex', priceBrl: 15.00 },
+  { code: '057', namePt: 'Murkrow', priceBrl: 0.45 },
+  { code: '058', namePt: 'Honchkrow', priceBrl: 0.90 },
+  { code: '059', namePt: 'Sableye', priceBrl: 0.80 },
+  { code: '060', namePt: 'Carvanha', priceBrl: 0.45 },
+  { code: '061', namePt: 'Mega Sharpedo ex', priceBrl: 9.00 },
+  { code: '062', namePt: 'Seviper', priceBrl: 0.80 },
+  { code: '063', namePt: 'Absol', priceBrl: 1.10 },
+  { code: '064', namePt: 'Sandile', priceBrl: 0.45 },
+  { code: '065', namePt: 'Krokorok', priceBrl: 0.65 },
+  { code: '066', namePt: 'Krookodile', priceBrl: 1.10 },
+  { code: '067', namePt: 'Toxel', priceBrl: 0.45 },
+  { code: '068', namePt: 'Toxtricity', priceBrl: 1.00 },
+  { code: '069', namePt: 'Eternatus', priceBrl: 1.60 },
+  { code: '070', namePt: 'Empoleon ex', priceBrl: 5.50 },
+  { code: '071', namePt: 'Bronzor', priceBrl: 0.45 },
+  { code: '072', namePt: 'Bronzong', priceBrl: 0.85 },
+  { code: '073', namePt: 'Togedemaru', priceBrl: 0.80 },
+  { code: '074', namePt: 'Duraludon', priceBrl: 0.85 },
+  { code: '075', namePt: 'Archaludon', priceBrl: 1.20 },
+  { code: '076', namePt: 'Jigglypuff', priceBrl: 0.60 },
+  { code: '077', namePt: 'Wigglytuff', priceBrl: 0.90 },
+  { code: '078', namePt: 'Aipom', priceBrl: 0.45 },
+  { code: '079', namePt: 'Ambipom', priceBrl: 0.85 },
+  { code: '080', namePt: 'Smeargle', priceBrl: 0.85 },
+  { code: '081', namePt: 'Zigzagoon', priceBrl: 0.45 },
+  { code: '082', namePt: 'Linoone', priceBrl: 0.75 },
+  { code: '083', namePt: 'Buneary', priceBrl: 0.50 },
+  { code: '084', namePt: 'Mega Lopunny ex', priceBrl: 10.00 },
+  { code: '085', namePt: 'Jaula de Batalha', priceBrl: 0.90 },
+  { code: '086', namePt: 'Maçarico', priceBrl: 0.90 },
+  { code: '087', namePt: 'Dawn', priceBrl: 1.00 },
+  { code: '088', namePt: 'Vale Vertiginoso', priceBrl: 0.90 },
+  { code: '089', namePt: 'Cuspidor de Fogo', priceBrl: 0.90 },
+  { code: '090', namePt: 'Artimanha do Funesto', priceBrl: 0.90 },
+  { code: '091', namePt: 'Sorvetão Jumbo', priceBrl: 0.90 },
+  { code: '092', namePt: 'Capacete Punk', priceBrl: 0.90 },
+  { code: '093', namePt: 'Pingente Sagrado', priceBrl: 0.90 },
+  { code: '094', namePt: 'Fragmento Encantado', priceBrl: 0.90 },
+
+  // Ilustrações Raras (095 a 107) e Raras Ultra (108 a 124)
+  { code: '095', namePt: 'Ludicolo (IR)', priceBrl: 16.00 },
+  { code: '096', namePt: 'Nymble (IR)', priceBrl: 14.00 },
+  { code: '097', namePt: 'Dewgong (IR)', priceBrl: 15.00 },
+  { code: '098', namePt: 'Piplup (IR)', priceBrl: 22.00 },
+  { code: '099', namePt: 'Yamper (IR)', priceBrl: 18.00 },
+  { code: '100', namePt: 'Zacian (IR)', priceBrl: 20.00 },
+  { code: '101', namePt: 'Flygon (IR)', priceBrl: 17.00 },
+  { code: '102', namePt: 'Wooper de Paldea (IR)', priceBrl: 16.00 },
+  { code: '103', namePt: 'Toxtricity (IR)', priceBrl: 16.00 },
+  { code: '104', namePt: 'Togedemaru (IR)', priceBrl: 15.00 },
+  { code: '105', namePt: 'Wigglytuff (IR)', priceBrl: 15.00 },
+  { code: '106', namePt: 'Meowth (IR)', priceBrl: 20.00 },
+  { code: '107', namePt: 'Ambipom (IR)', priceBrl: 15.00 },
+  { code: '108', namePt: 'Mega Heracross ex (UR)', priceBrl: 24.00 },
+  { code: '109', namePt: 'Mega Charizard X ex (UR)', priceBrl: 42.00 },
+  { code: '110', namePt: 'Oricorio ex (UR)', priceBrl: 18.00 },
+  { code: '111', namePt: 'Rotom ex (UR)', priceBrl: 19.00 },
+  { code: '112', namePt: 'Mismagius ex (UR)', priceBrl: 19.00 },
+  { code: '113', namePt: 'Mega Sharpedo ex (UR)', priceBrl: 24.00 },
+  { code: '114', namePt: 'Empoleon ex (UR)', priceBrl: 20.00 },
+  { code: '115', namePt: 'Mega Lopunny ex (UR)', priceBrl: 26.00 },
+  { code: '116', namePt: 'Jaula de Batalha (UR)', priceBrl: 16.00 },
+  { code: '117', namePt: 'Maçarico (UR)', priceBrl: 16.00 },
+  { code: '118', namePt: 'Dawn (UR)', priceBrl: 20.00 },
+  { code: '119', namePt: 'Cuspidor de Fogo (UR)', priceBrl: 16.00 },
+  { code: '120', namePt: 'Artimanha do Funesto (UR)', priceBrl: 16.00 },
+  { code: '121', namePt: 'Capacete Punk (UR)', priceBrl: 16.00 },
+  { code: '122', namePt: 'Pingente Sagrado (UR)', priceBrl: 16.00 },
+  { code: '123', namePt: 'Substituição (UR)', priceBrl: 16.00 },
+  { code: '124', namePt: 'Energia de Ignição (UR)', priceBrl: 18.00 },
+
+  // Ilustrações Raras Especiais (125 a 129) e Mega Rara Hiper (130)
+  { code: '125', namePt: 'Mega Charizard X ex (SIR)', priceBrl: 380.00 },
+  { code: '126', namePt: 'Rotom ex (SIR)', priceBrl: 160.00 },
+  { code: '127', namePt: 'Mega Sharpedo ex (SIR)', priceBrl: 210.00 },
+  { code: '128', namePt: 'Mega Lopunny ex (SIR)', priceBrl: 220.00 },
+  { code: '129', namePt: 'Dawn (SIR)', priceBrl: 145.00 },
+  { code: '130', namePt: 'Mega Charizard X ex (HR)', priceBrl: 480.00 },
+];
+
 const THIRTY_YEARS_CARDS: PokemonCardItem[] = OFFICIAL_30TH_ENTRIES.map((item, idx) => {
   const slot = idx + 1;
+  const rawName = String(item.namePt);
   const displayCode = item.code.replace(/B$|C$/, '');
   const isClassic = item.code.startsWith('C ');
 
@@ -868,12 +1015,12 @@ const THIRTY_YEARS_CARDS: PokemonCardItem[] = OFFICIAL_30TH_ENTRIES.map((item, i
     albumSlot: slot,
     cardCode: displayCode,
     cardNumber: isClassic ? displayCode : `${displayCode}/158`,
-    namePt: item.namePt,
-    nameEn: item.namePt,
+    namePt: rawName,
+    nameEn: rawName,
     imageUrl: createCardArtUri(
       slot,
       displayCode,
-      item.namePt,
+      rawName,
       isClassic ? '#FBBF24' : '#38BDF8',
       isClassic ? '#451A03' : '#0F172A',
       isClassic ? '#92400E' : '#1E3A8A',
@@ -1050,10 +1197,66 @@ const ASCENDED_HEROES_CARDS: PokemonCardItem[] = OFFICIAL_ASCENDED_HEROES_ENTRIE
   }
 );
 
+const PHANTASMAL_FLAMES_CARDS: PokemonCardItem[] = OFFICIAL_PHANTASMAL_FLAMES_ENTRIES.map(
+  (item, idx) => {
+    const slot = idx + 1;
+    const isHyper = slot === 130;
+    const isSpecial = slot >= 125 && slot <= 129;
+    const isRareArt = slot >= 95 && slot <= 124;
+
+    const accentColor = isHyper
+      ? '#FACC15'
+      : isSpecial
+      ? '#FB7185'
+      : isRareArt
+      ? '#F97316'
+      : '#E879F9';
+
+    const bgStart = isHyper
+      ? '#451A03'
+      : isSpecial
+      ? '#4C0519'
+      : isRareArt
+      ? '#431407'
+      : '#1E1B4B';
+
+    const bgEnd = isHyper
+      ? '#92400E'
+      : isSpecial
+      ? '#881337'
+      : isRareArt
+      ? '#9A3412'
+      : '#3B0764';
+
+    return {
+      id: `pf-${slot}-${item.code}`,
+      setId: 'fogo-fantasmagorico',
+      albumSlot: slot,
+      cardCode: item.code,
+      cardNumber: `${item.code}/130`,
+      namePt: item.namePt,
+      nameEn: item.namePt,
+      imageUrl: createCardArtUri(
+        slot,
+        `${item.code}/130`,
+        item.namePt,
+        accentColor,
+        bgStart,
+        bgEnd,
+        'FOGO FANTASMAGÓRICO'
+      ),
+      priceUsd: brl(item.priceBrl),
+      owned: false,
+      quantity: 0,
+    };
+  }
+);
+
 export const INITIAL_CARDS: PokemonCardItem[] = [
   ...THIRTY_YEARS_CARDS,
   ...SET_151_CARDS,
   ...PITCH_BLACK_CARDS,
   ...PERFECT_ORDER_CARDS,
   ...ASCENDED_HEROES_CARDS,
+  ...PHANTASMAL_FLAMES_CARDS,
 ];
