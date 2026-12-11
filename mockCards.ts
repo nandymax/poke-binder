@@ -17,9 +17,9 @@ export const CARD_SETS: CardSet[] = [
     nameEn: 'Pitch Black',
   },
   {
-    id: 'caos-ascendente',
-    namePt: 'Megaevolução — Caos Ascendente',
-    nameEn: 'Mega Evolution — Ascendant Chaos',
+    id: 'equilibrio-perfeito',
+    namePt: 'Megaevolução — Equilíbrio Perfeito',
+    nameEn: 'Mega Evolution — Perfect Order',
   },
 ];
 
@@ -415,133 +415,135 @@ const OFFICIAL_PITCH_BLACK_ENTRIES: OfficialEntry[] = [
 ];
 
 // =========================================================================
-// ME04 — Megaevolução — Caos Ascendente (122 cartas)
+// ME03 — Megaevolução — Equilíbrio Perfeito (124 cartas)
 // =========================================================================
-const OFFICIAL_CHAOS_RISING_ENTRIES: OfficialEntry[] = [
-  { code: '001', namePt: 'Weedle', priceBrl: 0.40 },
-  { code: '002', namePt: 'Kakuna', priceBrl: 0.45 },
-  { code: '003', namePt: 'Beedrill ex', priceBrl: 4.50 },
-  { code: '004', namePt: 'Carnivine', priceBrl: 0.60 },
-  { code: '005', namePt: 'Chespin', priceBrl: 0.45 },
-  { code: '006', namePt: 'Quilladin', priceBrl: 0.65 },
-  { code: '007', namePt: 'Chesnaught', priceBrl: 1.20 },
-  { code: '008', namePt: 'Vulpix', priceBrl: 0.55 },
-  { code: '009', namePt: 'Ninetales', priceBrl: 1.10 },
-  { code: '010', namePt: 'Ho-Oh', priceBrl: 1.80 },
-  { code: '011', namePt: 'Fennekin', priceBrl: 0.45 },
-  { code: '012', namePt: 'Braixen', priceBrl: 0.65 },
-  { code: '013', namePt: 'Delphox', priceBrl: 1.20 },
-  { code: '014', namePt: 'Litleo', priceBrl: 0.45 },
-  { code: '015', namePt: 'Mega Pyroar ex', priceBrl: 7.50 },
-  { code: '016', namePt: 'Remoraid', priceBrl: 0.45 },
-  { code: '017', namePt: 'Octillery', priceBrl: 0.85 },
-  { code: '018', namePt: 'Delibird', priceBrl: 0.70 },
-  { code: '019', namePt: 'Keldeo', priceBrl: 1.30 },
-  { code: '020', namePt: 'Froakie', priceBrl: 0.50 },
-  { code: '021', namePt: 'Frogadier', priceBrl: 0.75 },
-  { code: '022', namePt: 'Mega Greninja ex', priceBrl: 14.00 },
-  { code: '023', namePt: 'Bergmite', priceBrl: 0.45 },
-  { code: '024', namePt: 'Avalugg', priceBrl: 0.90 },
-  { code: '025', namePt: 'Wimpod', priceBrl: 0.50 },
-  { code: '026', namePt: 'Golisopod', priceBrl: 1.20 },
-  { code: '027', namePt: 'Mareep', priceBrl: 0.50 },
-  { code: '028', namePt: 'Flaaffy', priceBrl: 0.70 },
-  { code: '029', namePt: 'Ampharos', priceBrl: 1.20 },
-  { code: '030', namePt: 'Emolga', priceBrl: 0.75 },
-  { code: '031', namePt: 'Deoxys', priceBrl: 1.60 },
-  { code: '032', namePt: 'Deoxys', priceBrl: 1.60 },
-  { code: '033', namePt: 'Deoxys', priceBrl: 1.60 },
-  { code: '034', namePt: 'Deoxys', priceBrl: 1.60 },
-  { code: '035', namePt: 'Mega Floette ex', priceBrl: 8.50 },
-  { code: '036', namePt: 'Espurr', priceBrl: 0.45 },
-  { code: '037', namePt: 'Meowstic', priceBrl: 0.85 },
-  { code: '038', namePt: 'Phantump', priceBrl: 0.45 },
-  { code: '039', namePt: 'Trevenant', priceBrl: 0.90 },
-  { code: '040', namePt: 'Pumpkaboo', priceBrl: 0.45 },
-  { code: '041', namePt: 'Gourgeist ex', priceBrl: 4.20 },
-  { code: '042', namePt: 'Xerneas', priceBrl: 1.50 },
-  { code: '043', namePt: 'Sudowoodo', priceBrl: 0.75 },
-  { code: '044', namePt: 'Phanpy', priceBrl: 0.45 },
-  { code: '045', namePt: 'Donphan', priceBrl: 0.95 },
-  { code: '046', namePt: 'Baltoy', priceBrl: 0.45 },
-  { code: '047', namePt: 'Claydol', priceBrl: 0.85 },
-  { code: '048', namePt: 'Mega Gallade ex', priceBrl: 9.00 },
-  { code: '049', namePt: 'Zubat', priceBrl: 0.40 },
-  { code: '050', namePt: 'Golbat', priceBrl: 0.65 },
-  { code: '051', namePt: 'Crobat', priceBrl: 1.10 },
-  { code: '052', namePt: 'Qwilfish', priceBrl: 0.65 },
-  { code: '053', namePt: 'Stunky', priceBrl: 0.45 },
-  { code: '054', namePt: 'Skuntank', priceBrl: 0.85 },
-  { code: '055', namePt: 'Krookodile ex', priceBrl: 4.50 },
-  { code: '056', namePt: 'Trubbish', priceBrl: 0.45 },
-  { code: '057', namePt: 'Garbodor', priceBrl: 0.85 },
-  { code: '058', namePt: 'Skrelp', priceBrl: 0.45 },
-  { code: '059', namePt: 'Beldum', priceBrl: 0.50 },
-  { code: '060', namePt: 'Metang', priceBrl: 0.75 },
-  { code: '061', namePt: 'Metagross', priceBrl: 1.40 },
-  { code: '062', namePt: 'Ferroseed', priceBrl: 0.45 },
-  { code: '063', namePt: 'Ferrothorn', priceBrl: 0.85 },
-  { code: '064', namePt: 'Cobalion ex', priceBrl: 5.00 },
-  { code: '065', namePt: 'Mega Dragalge ex', priceBrl: 8.00 },
-  { code: '066', namePt: 'Goomy', priceBrl: 0.50 },
-  { code: '067', namePt: 'Sliggoo', priceBrl: 0.70 },
-  { code: '068', namePt: 'Goodra', priceBrl: 1.30 },
-  { code: '069', namePt: 'Tauros', priceBrl: 0.70 },
-  { code: '070', namePt: 'Patrat', priceBrl: 0.40 },
-  { code: '071', namePt: 'Watchog', priceBrl: 0.75 },
-  { code: '072', namePt: 'Minccino', priceBrl: 0.45 },
-  { code: '073', namePt: 'Cinccino ex', priceBrl: 4.20 },
-  { code: '074', namePt: 'Apólice de Adversidade', priceBrl: 0.90 },
-  { code: '075', namePt: 'Floette Ange', priceBrl: 1.10 },
-  { code: '076', namePt: 'Tranquilidade do AZ', priceBrl: 1.00 },
-  { code: '077', namePt: 'Emma', priceBrl: 0.90 },
-  { code: '078', namePt: 'Rede Grande de Arrasto', priceBrl: 0.90 },
-  { code: '079', namePt: 'Philippe', priceBrl: 0.90 },
-  { code: '080', namePt: 'Torre Prisma', priceBrl: 0.90 },
-  { code: '081', namePt: 'Show da Roxie', priceBrl: 1.10 },
-  { code: '082', namePt: 'Cartão Vermelho Especial', priceBrl: 0.90 },
-  { code: '083', namePt: 'Tomo da Transformação', priceBrl: 0.90 },
-  { code: '084', namePt: 'Energia Borbulhante', priceBrl: 1.10 },
-  { code: '085', namePt: 'Energia Magnética', priceBrl: 1.10 },
-  { code: '086', namePt: 'Energia Nitro', priceBrl: 1.10 },
-  // Ilustrações Raras (087 a 115)
-  { code: '087', namePt: 'Chespin (IR)', priceBrl: 15.00 },
-  { code: '088', namePt: 'Froakie (IR)', priceBrl: 18.00 },
-  { code: '089', namePt: 'Frogadier (IR)', priceBrl: 16.00 },
-  { code: '090', namePt: 'Ampharos (IR)', priceBrl: 17.00 },
-  { code: '091', namePt: 'Xerneas (IR)', priceBrl: 22.00 },
-  { code: '092', namePt: 'Claydol (IR)', priceBrl: 14.00 },
-  { code: '093', namePt: 'Crobat (IR)', priceBrl: 16.00 },
-  { code: '094', namePt: 'Metang (IR)', priceBrl: 15.00 },
-  { code: '095', namePt: 'Sliggoo (IR)', priceBrl: 14.00 },
-  { code: '096', namePt: 'Tauros (IR)', priceBrl: 14.00 },
-  { code: '097', namePt: 'Watchog (IR)', priceBrl: 13.00 },
-  { code: '098', namePt: 'Beedrill ex (UR)', priceBrl: 18.00 },
-  { code: '099', namePt: 'Mega Pyroar ex (UR)', priceBrl: 22.00 },
-  { code: '100', namePt: 'Mega Greninja ex (UR)', priceBrl: 28.00 },
-  { code: '101', namePt: 'Mega Floette ex (UR)', priceBrl: 24.00 },
-  { code: '102', namePt: 'Gourgeist ex (UR)', priceBrl: 18.00 },
-  { code: '103', namePt: 'Cobalion ex (UR)', priceBrl: 19.00 },
-  { code: '104', namePt: 'Mega Dragalge ex (UR)', priceBrl: 22.00 },
-  { code: '105', namePt: 'Cinccino ex (UR)', priceBrl: 18.00 },
-  { code: '106', namePt: 'Tranquilidade do AZ (UR)', priceBrl: 25.00 },
-  { code: '107', namePt: 'Emma (UR)', priceBrl: 20.00 },
-  { code: '108', namePt: 'Recuperação de Energia (UR)', priceBrl: 16.00 },
-  { code: '109', namePt: 'Sorvetão Jumbo (UR)', priceBrl: 16.00 },
-  { code: '110', namePt: 'Philippe (UR)', priceBrl: 20.00 },
-  { code: '111', namePt: 'Torre Prisma (UR)', priceBrl: 16.00 },
-  { code: '112', namePt: 'Show da Roxie (UR)', priceBrl: 28.00 },
-  { code: '113', namePt: 'Cartão Vermelho Especial (UR)', priceBrl: 16.00 },
-  { code: '114', namePt: 'Praia de Surfista (UR)', priceBrl: 16.00 },
-  { code: '115', namePt: 'Sucateador de Ferramentas (UR)', priceBrl: 16.00 },
-  // Ilustrações Raras Especiais (116 a 121) e Mega Rara Hiper (122)
-  { code: '116', namePt: 'Mega Greninja ex (SIR)', priceBrl: 280.00 },
-  { code: '117', namePt: 'Mega Floette ex (SIR)', priceBrl: 160.00 },
-  { code: '118', namePt: 'Mega Dragalge ex (SIR)', priceBrl: 140.00 },
-  { code: '119', namePt: 'Cinccino ex (SIR)', priceBrl: 120.00 },
-  { code: '120', namePt: 'Tranquilidade do AZ (SIR)', priceBrl: 135.00 },
-  { code: '121', namePt: 'Show da Roxie (SIR)', priceBrl: 145.00 },
-  { code: '122', namePt: 'Mega Greninja ex (HR)', priceBrl: 390.00 },
+const OFFICIAL_PERFECT_ORDER_ENTRIES: OfficialEntry[] = [
+  { code: '001', namePt: 'Spinarak', priceBrl: 0.40 },
+  { code: '002', namePt: 'Ariados', priceBrl: 0.75 },
+  { code: '003', namePt: 'Shaymin', priceBrl: 1.30 },
+  { code: '004', namePt: 'Snivy', priceBrl: 0.45 },
+  { code: '005', namePt: 'Servine', priceBrl: 0.65 },
+  { code: '006', namePt: 'Serperior', priceBrl: 1.20 },
+  { code: '007', namePt: 'Scatterbug', priceBrl: 0.40 },
+  { code: '008', namePt: 'Spewpa', priceBrl: 0.50 },
+  { code: '009', namePt: 'Vivillon', priceBrl: 1.00 },
+  { code: '010', namePt: 'Rowlet', priceBrl: 0.50 },
+  { code: '011', namePt: 'Dartrix', priceBrl: 0.70 },
+  { code: '012', namePt: 'Decidueye ex', priceBrl: 4.50 },
+  { code: '013', namePt: 'Fletchinder', priceBrl: 0.50 },
+  { code: '014', namePt: 'Talonflame', priceBrl: 1.00 },
+  { code: '015', namePt: 'Salandit', priceBrl: 0.45 },
+  { code: '016', namePt: 'Salazzle ex', priceBrl: 4.00 },
+  { code: '017', namePt: 'Turtonator', priceBrl: 0.90 },
+  { code: '018', namePt: 'Seel', priceBrl: 0.45 },
+  { code: '019', namePt: 'Dewgong', priceBrl: 0.85 },
+  { code: '020', namePt: 'Staryu', priceBrl: 0.50 },
+  { code: '021', namePt: 'Mega Starmie ex', priceBrl: 8.50 },
+  { code: '022', namePt: 'Lapras ex', priceBrl: 4.80 },
+  { code: '023', namePt: 'Amaura', priceBrl: 0.50 },
+  { code: '024', namePt: 'Aurorus', priceBrl: 1.10 },
+  { code: '025', namePt: 'Volcanion', priceBrl: 1.40 },
+  { code: '026', namePt: 'Shinx', priceBrl: 0.45 },
+  { code: '027', namePt: 'Luxio', priceBrl: 0.65 },
+  { code: '028', namePt: 'Luxray', priceBrl: 1.20 },
+  { code: '029', namePt: 'Dedenne', priceBrl: 0.75 },
+  { code: '030', namePt: 'Clefairy', priceBrl: 0.70 },
+  { code: '031', namePt: 'Mega Clefable ex', priceBrl: 9.00 },
+  { code: '032', namePt: 'Mawile', priceBrl: 0.75 },
+  { code: '033', namePt: 'Espurr', priceBrl: 0.45 },
+  { code: '034', namePt: 'Meowstic', priceBrl: 0.85 },
+  { code: '035', namePt: 'Spritzee', priceBrl: 0.45 },
+  { code: '036', namePt: 'Aromatisse', priceBrl: 0.85 },
+  { code: '037', namePt: 'Nosepass', priceBrl: 0.45 },
+  { code: '038', namePt: 'Probopass', priceBrl: 0.85 },
+  { code: '039', namePt: 'Hippopotas', priceBrl: 0.45 },
+  { code: '040', namePt: 'Hippowdon', priceBrl: 0.90 },
+  { code: '041', namePt: 'Landorus', priceBrl: 1.50 },
+  { code: '042', namePt: 'Binacle', priceBrl: 0.45 },
+  { code: '043', namePt: 'Barbaracle', priceBrl: 0.90 },
+  { code: '044', namePt: 'Tyrunt', priceBrl: 0.50 },
+  { code: '045', namePt: 'Tyrantrum', priceBrl: 1.10 },
+  { code: '046', namePt: 'Hawlucha', priceBrl: 0.80 },
+  { code: '047', namePt: 'Mega Zygarde ex', priceBrl: 11.00 },
+  { code: '048', namePt: 'Gastly', priceBrl: 0.65 },
+  { code: '049', namePt: 'Haunter', priceBrl: 0.90 },
+  { code: '050', namePt: 'Gengar', priceBrl: 1.80 },
+  { code: '051', namePt: 'Skorupi', priceBrl: 0.45 },
+  { code: '052', namePt: 'Drapion', priceBrl: 0.90 },
+  { code: '053', namePt: 'Yveltal ex', priceBrl: 5.50 },
+  { code: '054', namePt: 'Chien-Pao', priceBrl: 1.50 },
+  { code: '055', namePt: 'Mega Skarmory ex', priceBrl: 7.50 },
+  { code: '056', namePt: 'Honedge', priceBrl: 0.45 },
+  { code: '057', namePt: 'Doublade', priceBrl: 0.70 },
+  { code: '058', namePt: 'Aegislash', priceBrl: 1.20 },
+  { code: '059', namePt: 'Klefki', priceBrl: 0.75 },
+  { code: '060', namePt: 'Rattata', priceBrl: 0.40 },
+  { code: '061', namePt: 'Raticate', priceBrl: 0.75 },
+  { code: '062', namePt: 'Meowth ex', priceBrl: 4.50 },
+  { code: '063', namePt: 'Snorlax', priceBrl: 1.50 },
+  { code: '064', namePt: 'Bunnelby', priceBrl: 0.40 },
+  { code: '065', namePt: 'Diggersby', priceBrl: 0.80 },
+  { code: '066', namePt: 'Fletchling', priceBrl: 0.40 },
+  { code: '067', namePt: 'Furfrou', priceBrl: 0.75 },
+  { code: '068', namePt: 'Fóssil de Mandíbula Arcaico', priceBrl: 0.50 },
+  { code: '069', namePt: 'Fóssil de Vela Arcaico', priceBrl: 0.50 },
+  { code: '070', namePt: 'Núcleo de Memória', priceBrl: 0.90 },
+  { code: '071', namePt: 'Martelo Esmagador', priceBrl: 0.90 },
+  { code: '072', namePt: 'Busca de Energia', priceBrl: 0.70 },
+  { code: '073', namePt: 'Mata-Energia', priceBrl: 0.90 },
+  { code: '074', namePt: 'Pá de Cavar', priceBrl: 0.90 },
+  { code: '075', namePt: 'Jaci', priceBrl: 1.10 },
+  { code: '076', namePt: 'Juiz', priceBrl: 1.00 },
+  { code: '077', namePt: 'Cidade de Lumiose', priceBrl: 0.90 },
+  { code: '078', namePt: 'Crepe de Lumiose', priceBrl: 0.90 },
+  { code: '079', namePt: 'Naveen', priceBrl: 0.90 },
+  { code: '080', namePt: 'Poké Bola', priceBrl: 0.60 },
+  { code: '081', namePt: 'Poké Tablet', priceBrl: 0.70 },
+  { code: '082', namePt: 'Pegador de Pokémon', priceBrl: 0.90 },
+  { code: '083', namePt: 'Poção', priceBrl: 0.50 },
+  { code: '084', namePt: 'Encorajamento da Rose', priceBrl: 1.00 },
+  { code: '085', namePt: 'Tarragon', priceBrl: 0.90 },
+  { code: '086', namePt: 'Energia Crescente', priceBrl: 1.10 },
+  { code: '087', namePt: 'Energia Rochosa', priceBrl: 1.10 },
+  { code: '088', namePt: 'Energia Telepática', priceBrl: 1.10 },
+  // Ilustrações Raras (089 a 099) e Raras Ultra (100 a 117)
+  { code: '089', namePt: 'Spewpa (IR)', priceBrl: 14.00 },
+  { code: '090', namePt: 'Rowlet (IR)', priceBrl: 20.00 },
+  { code: '091', namePt: 'Talonflame (IR)', priceBrl: 16.00 },
+  { code: '092', namePt: 'Aurorus (IR)', priceBrl: 17.00 },
+  { code: '093', namePt: 'Dedenne (IR)', priceBrl: 16.00 },
+  { code: '094', namePt: 'Clefairy (IR)', priceBrl: 22.00 },
+  { code: '095', namePt: 'Espurr (IR)', priceBrl: 15.00 },
+  { code: '096', namePt: 'Probopass (IR)', priceBrl: 14.00 },
+  { code: '097', namePt: 'Drapion (IR)', priceBrl: 15.00 },
+  { code: '098', namePt: 'Doublade (IR)', priceBrl: 16.00 },
+  { code: '099', namePt: 'Raticate (IR)', priceBrl: 14.00 },
+  { code: '100', namePt: 'Decidueye ex (UR)', priceBrl: 19.00 },
+  { code: '101', namePt: 'Salazzle ex (UR)', priceBrl: 18.00 },
+  { code: '102', namePt: 'Mega Starmie ex (UR)', priceBrl: 26.00 },
+  { code: '103', namePt: 'Mega Clefable ex (UR)', priceBrl: 25.00 },
+  { code: '104', namePt: 'Mega Zygarde ex (UR)', priceBrl: 32.00 },
+  { code: '105', namePt: 'Yveltal ex (UR)', priceBrl: 22.00 },
+  { code: '106', namePt: 'Mega Skarmory ex (UR)', priceBrl: 24.00 },
+  { code: '107', namePt: 'Meowth ex (UR)', priceBrl: 22.00 },
+  { code: '108', namePt: 'Reciclador de Energia (UR)', priceBrl: 16.00 },
+  { code: '109', namePt: 'Floresta da Vitalidade (UR)', priceBrl: 16.00 },
+  { code: '110', namePt: 'Jaci (UR)', priceBrl: 20.00 },
+  { code: '111', namePt: 'Cidade de Lumiose (UR)', priceBrl: 16.00 },
+  { code: '112', namePt: 'Naveen (UR)', priceBrl: 18.00 },
+  { code: '113', namePt: 'Poké Tablet (UR)', priceBrl: 16.00 },
+  { code: '114', namePt: 'Encorajamento da Rose (UR)', priceBrl: 20.00 },
+  { code: '115', namePt: 'Cinza Sagrada (UR)', priceBrl: 16.00 },
+  { code: '116', namePt: 'Tarragon (UR)', priceBrl: 18.00 },
+  { code: '117', namePt: 'Fragmento Encantado (UR)', priceBrl: 16.00 },
+  // Ilustrações Raras Especiais (118 a 123) e Mega Rara Hiper (124)
+  { code: '118', namePt: 'Mega Starmie ex (SIR)', priceBrl: 240.00 },
+  { code: '119', namePt: 'Mega Clefable ex (SIR)', priceBrl: 180.00 },
+  { code: '120', namePt: 'Mega Zygarde ex (SIR)', priceBrl: 290.00 },
+  { code: '121', namePt: 'Meowth ex (SIR)', priceBrl: 160.00 },
+  { code: '122', namePt: 'Jaci (SIR)', priceBrl: 130.00 },
+  { code: '123', namePt: 'Encorajamento da Rose (SIR)', priceBrl: 135.00 },
+  { code: '124', namePt: 'Mega Zygarde ex (HR)', priceBrl: 380.00 },
 ];
 
 const THIRTY_YEARS_CARDS: PokemonCardItem[] = OFFICIAL_30TH_ENTRIES.map((item, idx) => {
@@ -627,12 +629,12 @@ const PITCH_BLACK_CARDS: PokemonCardItem[] = OFFICIAL_PITCH_BLACK_ENTRIES.map((i
   };
 });
 
-const CHAOS_RISING_CARDS: PokemonCardItem[] = OFFICIAL_CHAOS_RISING_ENTRIES.map(
+const PERFECT_ORDER_CARDS: PokemonCardItem[] = OFFICIAL_PERFECT_ORDER_ENTRIES.map(
   (item, idx) => {
     const slot = idx + 1;
-    const isHyper = slot === 122;
-    const isSpecial = slot >= 116 && slot <= 121;
-    const isRareArt = slot >= 87 && slot <= 115;
+    const isHyper = slot === 124;
+    const isSpecial = slot >= 118 && slot <= 123;
+    const isRareArt = slot >= 89 && slot <= 117;
 
     const accentColor = isHyper
       ? '#FACC15'
@@ -640,7 +642,7 @@ const CHAOS_RISING_CARDS: PokemonCardItem[] = OFFICIAL_CHAOS_RISING_ENTRIES.map(
       ? '#F472B6'
       : isRareArt
       ? '#38BDF8'
-      : '#22D3EE';
+      : '#34D399';
 
     const bgStart = isHyper
       ? '#451A03'
@@ -648,7 +650,7 @@ const CHAOS_RISING_CARDS: PokemonCardItem[] = OFFICIAL_CHAOS_RISING_ENTRIES.map(
       ? '#312E81'
       : isRareArt
       ? '#0F172A'
-      : '#111827';
+      : '#064E3B';
 
     const bgEnd = isHyper
       ? '#92400E'
@@ -656,24 +658,24 @@ const CHAOS_RISING_CARDS: PokemonCardItem[] = OFFICIAL_CHAOS_RISING_ENTRIES.map(
       ? '#6D28D9'
       : isRareArt
       ? '#1E3A8A'
-      : '#1F2937';
+      : '#1E293B';
 
     return {
-      id: `chr-${slot}-${item.code}`,
-      setId: 'caos-ascendente',
+      id: `po-${slot}-${item.code}`,
+      setId: 'equilibrio-perfeito',
       albumSlot: slot,
       cardCode: item.code,
-      cardNumber: `${item.code}/122`,
+      cardNumber: `${item.code}/124`,
       namePt: item.namePt,
       nameEn: item.namePt,
       imageUrl: createCardArtUri(
         slot,
-        `${item.code}/122`,
+        `${item.code}/124`,
         item.namePt,
         accentColor,
         bgStart,
         bgEnd,
-        'CAOS ASCENDENTE'
+        'EQUILÍBRIO PERFEITO'
       ),
       priceUsd: brl(item.priceBrl),
       owned: false,
@@ -686,9 +688,5 @@ export const INITIAL_CARDS: PokemonCardItem[] = [
   ...THIRTY_YEARS_CARDS,
   ...SET_151_CARDS,
   ...PITCH_BLACK_CARDS,
-  ...CHAOS_RISING_CARDS,
+  ...PERFECT_ORDER_CARDS,
 ];
-//[cite: 1]
-
-//*(Nota: os valores em `priceBrl` das cartas de **Caos Ascendente** são estimativas iniciais no padrão do arquivo — você pode ajustar qualquer valor direto no array quando quiser).*
-
