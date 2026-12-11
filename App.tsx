@@ -12,6 +12,12 @@ import {
   StyleSheet,
   Platform,
 } from 'react-native';
+import { supabase } from './supabaseClient';
+import {
+  deleteCardFromCloud,
+  fetchUserBinderCards,
+  upsertCardInCloud,
+} from './binderCloud';
 import { CARD_SETS, INITIAL_CARDS } from './mockCards';
 import { BinderGrid } from './BinderGrid';
 import { RecordBinderModal } from './RecordBinderModal';
@@ -23,7 +29,24 @@ const DEFAULT_USD_TO_BRL = 5.8;
 
 const getStorageKeyForUser = (userId: string) => `${STORAGE_KEY_PREFIX}_${userId}`;
 
-const loadCardsForUser = (userId: string): PokemonCardItem[] => {
+const writeLocalCache = (userId: string, list: PokemonCardItem[]) => {
+  if (
+    Platform.OS === 'web' &&
+    typeof window !== 'undefined' &&
+    window.localStorage
+  ) {
+    try {
+      window.localStorage.setItem(
+        getStorageKeyForUser(userId),
+        JSON.stringify(list)
+      );
+    } catch {
+      // Ignora erro de quota
+    }
+  }
+};
+
+const loadLocalCardsForUser = (userId: string): PokemonCardItem[] => {
   if (
     Platform.OS === 'web' &&
     typeof window !== 'undefined' &&
@@ -96,7 +119,7 @@ export default function App() {
       const raw = window.localStorage.getItem(SESSION_KEY);
       const parsedUser = raw ? (JSON.parse(raw) as AuthUser) : null;
       if (parsedUser?.id) {
-        return loadCardsForUser(parsedUser.id);
+        return loadLocalCardsForUser(parsedUser.id);
       }
     } catch {
       // Fallback para catálogo inicial
@@ -112,35 +135,147 @@ export default function App() {
   const [currency, setCurrency] = useState<Currency>('BRL');
   const [page, setPage] = useState<number>(0);
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
+  const [cloudNotice, setCloudNotice] = useState<string | null>(null);
 
   const usdToBrlRate = DEFAULT_USD_TO_BRL;
 
-  useEffect(() => {
-    if (!currentUser) {
-      setCards(INITIAL_CARDS);
-      return;
+  const syncCardsFromCloud = async (userId: string) => {
+    const localCards = loadLocalCardsForUser(userId);
+    setCards(localCards);
+
+    try {
+      const rows = await fetchUserBinderCards(userId);
+      if (!rows || rows.length === 0) {
+        return;
+      }
+
+      const rowMap = new Map(rows.map((r) => [r.card_id, r]));
+
+      const mergedCatalog = INITIAL_CARDS.map((baseCard) => {
+        const cloudRow = rowMap.get(baseCard.id);
+        if (!cloudRow) return baseCard;
+
+        const meta = cloudRow.surprise_data;
+        const owned =
+          typeof meta?.owned === 'boolean' ? meta.owned : true;
+        const quantity =
+          typeof meta?.quantity === 'number'
+            ? meta.quantity
+            : owned
+            ? Math.max(1, baseCard.quantity)
+            : 0;
+
+        return {
+          ...baseCard,
+          owned,
+          quantity,
+          imageUrl: cloudRow.captured_image_uri || baseCard.imageUrl,
+        };
+      });
+
+      const surpriseList: PokemonCardItem[] = rows
+        .filter((r) => r.is_surprise && r.surprise_data)
+        .map((r, idx) => {
+          const d = r.surprise_data!;
+          return {
+            id: d.id || r.card_id,
+            setId: d.setId || CARD_SETS[0].id,
+            albumSlot: d.albumSlot || 900 + idx + 1,
+            cardCode: d.cardCode || d.cardNumber || 'SURPRESA',
+            cardNumber: d.cardNumber || 'SURPRESA',
+            namePt: d.namePt || 'Carta Surpresa',
+            nameEn: d.nameEn || d.namePt || 'Surprise Card',
+            priceUsd: typeof d.priceUsd === 'number' ? d.priceUsd : 0,
+            owned: typeof d.owned === 'boolean' ? d.owned : true,
+            quantity: typeof d.quantity === 'number' ? d.quantity : 1,
+            imageUrl: r.captured_image_uri || d.imageUrl || '',
+          };
+        });
+
+      const finalCards = [...mergedCatalog, ...surpriseList];
+      setCards(finalCards);
+      writeLocalCache(userId, finalCards);
+      setCloudNotice(null);
+    } catch (err: any) {
+      setCloudNotice(
+        err?.message || 'Falha ao sincronizar com o Supabase.'
+      );
     }
-    setCards(loadCardsForUser(currentUser.id));
-    setPage(0);
-  }, [currentUser]);
+  };
 
   useEffect(() => {
-    if (!currentUser) return;
-    if (
-      Platform.OS === 'web' &&
-      typeof window !== 'undefined' &&
-      window.localStorage
-    ) {
+    let active = true;
+
+    const bootAuth = async () => {
       try {
-        window.localStorage.setItem(
-          getStorageKeyForUser(currentUser.id),
-          JSON.stringify(cards)
-        );
+        const { data } = await supabase.auth.getSession();
+        const sessionUser = data.session?.user;
+        if (active && sessionUser) {
+          const mapped: AuthUser = {
+            id: sessionUser.id,
+            name:
+              (sessionUser.user_metadata?.name as string | undefined) ||
+              sessionUser.email?.split('@')[0] ||
+              'Colecionador',
+            email: sessionUser.email || '',
+            provider: 'local',
+          };
+          setCurrentUser(mapped);
+          if (typeof window !== 'undefined') {
+            window.localStorage.setItem(SESSION_KEY, JSON.stringify(mapped));
+          }
+          await syncCardsFromCloud(mapped.id);
+        }
       } catch {
-        // Ignora caso exceda limite de armazenamento do navegador
+        // Mantém estado local se houver falha de rede
       }
+    };
+
+    void bootAuth();
+
+    const { data: listener } = supabase.auth.onAuthStateChange(
+      (_event, session) => {
+        if (!active) return;
+        if (!session?.user) {
+          setCurrentUser(null);
+          setCards(INITIAL_CARDS);
+          if (typeof window !== 'undefined') {
+            window.localStorage.removeItem(SESSION_KEY);
+          }
+        }
+      }
+    );
+
+    return () => {
+      active = false;
+      listener.subscription.unsubscribe();
+    };
+  }, []);
+
+  const persistCardChange = (
+    updatedCard: PokemonCardItem,
+    nextFullList: PokemonCardItem[]
+  ) => {
+    if (!currentUser) return;
+    writeLocalCache(currentUser.id, nextFullList);
+
+    if (updatedCard.quantity <= 0 && !updatedCard.owned) {
+      void deleteCardFromCloud({
+        userId: currentUser.id,
+        cardId: updatedCard.id,
+      }).catch((err: any) => {
+        setCloudNotice(err?.message || 'Erro ao remover carta no Supabase.');
+      });
+      return;
     }
-  }, [cards, currentUser]);
+
+    void upsertCardInCloud({
+      userId: currentUser.id,
+      card: updatedCard,
+    }).catch((err: any) => {
+      setCloudNotice(err?.message || 'Erro ao salvar carta no Supabase.');
+    });
+  };
 
   const currentSet = useMemo(
     () => CARD_SETS.find((s) => s.id === selectedSetId) ?? CARD_SETS[0],
@@ -190,7 +325,10 @@ export default function App() {
     () =>
       baseSetCards
         .filter((c) => c.owned)
-        .reduce((sum, item) => sum + item.priceUsd * Math.max(1, item.quantity), 0),
+        .reduce(
+          (sum, item) => sum + item.priceUsd * Math.max(1, item.quantity),
+          0
+        ),
     [baseSetCards]
   );
 
@@ -219,87 +357,106 @@ export default function App() {
   };
 
   const handleToggleOwned = (id: string) => {
-    setCards((prev) =>
-      prev.map((item) => {
-        if (item.id !== id) return item;
-        const nextOwned = !item.owned;
-        return {
-          ...item,
-          owned: nextOwned,
-          quantity: nextOwned ? Math.max(1, item.quantity) : 0,
-        };
-      })
-    );
+    let changed: PokemonCardItem | null = null;
+    const nextList = cards.map((item) => {
+      if (item.id !== id) return item;
+      const nextOwned = !item.owned;
+      changed = {
+        ...item,
+        owned: nextOwned,
+        quantity: nextOwned ? Math.max(1, item.quantity) : 0,
+      };
+      return changed;
+    });
+
+    setCards(nextList);
+    if (changed) {
+      persistCardChange(changed, nextList);
+    }
   };
 
   const handleChangeQuantity = (id: string, delta: number) => {
-    setCards((prev) =>
-      prev.map((item) => {
-        if (item.id !== id) return item;
-        const nextQty = Math.max(0, item.quantity + delta);
-        return {
-          ...item,
-          owned: nextQty > 0,
-          quantity: nextQty,
-        };
-      })
-    );
+    let changed: PokemonCardItem | null = null;
+    const nextList = cards.map((item) => {
+      if (item.id !== id) return item;
+      const nextQty = Math.max(0, item.quantity + delta);
+      changed = {
+        ...item,
+        owned: nextQty > 0,
+        quantity: nextQty,
+      };
+      return changed;
+    });
+
+    setCards(nextList);
+    if (changed) {
+      persistCardChange(changed, nextList);
+    }
   };
 
   const handleUploadCardImage = (id: string, newUri: string) => {
-    setCards((prev) =>
-      prev.map((item) =>
-        item.id === id
-          ? {
-              ...item,
-              imageUrl: newUri,
-              owned: true,
-              quantity: Math.max(1, item.quantity),
-            }
-          : item
-      )
-    );
+    let changed: PokemonCardItem | null = null;
+    const nextList = cards.map((item) => {
+      if (item.id !== id) return item;
+      changed = {
+        ...item,
+        imageUrl: newUri,
+        owned: true,
+        quantity: Math.max(1, item.quantity),
+      };
+      return changed;
+    });
+
+    setCards(nextList);
+    if (changed) {
+      persistCardChange(changed, nextList);
+    }
   };
 
   const handleSaveRecordedCard = (cardId: string, capturedImageUri?: string) => {
-    setCards((prev) =>
-      prev.map((item) => {
-        if (item.id !== cardId) return item;
-        return {
-          ...item,
-          owned: true,
-          quantity: Math.max(1, item.quantity + 1),
-          imageUrl: capturedImageUri ?? item.imageUrl,
-        };
-      })
-    );
+    let changed: PokemonCardItem | null = null;
+    const nextList = cards.map((item) => {
+      if (item.id !== cardId) return item;
+      changed = {
+        ...item,
+        owned: true,
+        quantity: Math.max(1, item.quantity + 1),
+        imageUrl: capturedImageUri ?? item.imageUrl,
+      };
+      return changed;
+    });
+
+    setCards(nextList);
+    if (changed) {
+      persistCardChange(changed, nextList);
+    }
   };
 
   const handleAddSurpriseCard = (draft: SurpriseCardDraft) => {
     const targetSetId = currentSet?.id ?? selectedSetId;
-    setCards((prev) => {
-      const cardsInSet = prev.filter((c) => c.setId === targetSetId);
-      const maxSlot = cardsInSet.reduce(
-        (max, item) => Math.max(max, item.albumSlot),
-        0
-      );
+    const cardsInSet = cards.filter((c) => c.setId === targetSetId);
+    const maxSlot = cardsInSet.reduce(
+      (max, item) => Math.max(max, item.albumSlot),
+      0
+    );
 
-      const newSurpriseCard: PokemonCardItem = {
-        id: `surprise-${targetSetId}-${Date.now()}`,
-        setId: targetSetId,
-        albumSlot: maxSlot + 1,
-        cardCode: draft.cardNumber,
-        cardNumber: draft.cardNumber,
-        namePt: draft.namePt,
-        nameEn: draft.nameEn,
-        priceUsd: draft.priceUsd,
-        owned: true,
-        quantity: 1,
-        imageUrl: draft.imageUrl ?? '',
-      };
+    const newSurpriseCard: PokemonCardItem = {
+      id: `surprise-${targetSetId}-${Date.now()}`,
+      setId: targetSetId,
+      albumSlot: maxSlot + 1,
+      cardCode: draft.cardNumber,
+      cardNumber: draft.cardNumber,
+      namePt: draft.namePt,
+      nameEn: draft.nameEn,
+      priceUsd: draft.priceUsd,
+      owned: true,
+      quantity: 1,
+      imageUrl: draft.imageUrl ?? '',
+    };
 
-      return [...prev, newSurpriseCard];
-    });
+    const nextList = [...cards, newSurpriseCard];
+    setCards(nextList);
+    persistCardChange(newSurpriseCard, nextList);
   };
 
   const handlePickImageWeb = (cardId: string) => {
@@ -329,13 +486,17 @@ export default function App() {
 
   const handleAuthenticated = (user: AuthUser) => {
     setCurrentUser(user);
+    setPage(0);
     if (typeof window !== 'undefined') {
       window.localStorage.setItem(SESSION_KEY, JSON.stringify(user));
     }
+    void syncCardsFromCloud(user.id);
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    await supabase.auth.signOut().catch(() => {});
     setCurrentUser(null);
+    setCards(INITIAL_CARDS);
     if (typeof window !== 'undefined') {
       window.localStorage.removeItem(SESSION_KEY);
     }
@@ -360,6 +521,12 @@ export default function App() {
           </Text>
         </TouchableOpacity>
       </View>
+
+      {cloudNotice && (
+        <View style={styles.cloudNoticeBox}>
+          <Text style={styles.cloudNoticeText}>{cloudNotice}</Text>
+        </View>
+      )}
 
       {/* Cabeçalho com o Logo Poké Binder */}
       <View style={styles.headerLogoContainer}>
@@ -714,6 +881,18 @@ const styles = StyleSheet.create({
     color: '#F8FAFC',
     fontSize: 11,
     fontWeight: '700',
+  },
+  cloudNoticeBox: {
+    backgroundColor: 'rgba(127, 29, 29, 0.92)',
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginBottom: 10,
+  },
+  cloudNoticeText: {
+    color: '#FECACA',
+    fontSize: 12,
+    fontWeight: '600',
   },
   headerLogoContainer: {
     alignItems: 'center',
