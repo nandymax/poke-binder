@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AuthScreen, AuthUser } from './AuthScreen';
 import {
   SafeAreaView,
   View,
@@ -11,7 +10,10 @@ import {
   Image,
   StyleSheet,
   Platform,
+  ActivityIndicator,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { AuthScreen, AuthUser } from './AuthScreen';
 import { CARD_SETS, INITIAL_CARDS } from './mockCards';
 import { BinderGrid } from './BinderGrid';
 import { RecordBinderModal } from './RecordBinderModal';
@@ -23,36 +25,36 @@ const DEFAULT_USD_TO_BRL = 5.8;
 
 const getStorageKeyForUser = (userId: string) => `${STORAGE_KEY_PREFIX}_${userId}`;
 
-const loadCardsForUser = (userId: string): PokemonCardItem[] => {
-  if (
-    Platform.OS === 'web' &&
-    typeof window !== 'undefined' &&
-    window.localStorage
-  ) {
-    try {
-      const userKey = getStorageKeyForUser(userId);
-      const saved =
-        window.localStorage.getItem(userKey) ??
-        window.localStorage.getItem(STORAGE_KEY_PREFIX);
-
-      if (saved) {
-        const parsed: PokemonCardItem[] = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const savedMap = new Map(parsed.map((item) => [item.id, item]));
-          const mergedCatalog = INITIAL_CARDS.map(
-            (card) => savedMap.get(card.id) ?? card
-          );
-          const customSurpriseCards = parsed.filter(
-            (item) => !INITIAL_CARDS.some((base) => base.id === item.id)
-          );
-          return [...mergedCatalog, ...customSurpriseCards];
-        }
-      }
-    } catch {
-      // Fallback para INITIAL_CARDS caso falhe a leitura do storage
+const mergeSavedCardsWithInitial = (savedRaw: string | null): PokemonCardItem[] => {
+  if (!savedRaw) return INITIAL_CARDS;
+  try {
+    const parsed: PokemonCardItem[] = JSON.parse(savedRaw);
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      const savedMap = new Map(parsed.map((item) => [item.id, item]));
+      const mergedCatalog = INITIAL_CARDS.map(
+        (card) => savedMap.get(card.id) ?? card
+      );
+      const customSurpriseCards = parsed.filter(
+        (item) => !INITIAL_CARDS.some((base) => base.id === item.id)
+      );
+      return [...mergedCatalog, ...customSurpriseCards];
     }
+  } catch {
+    // Fallback para catálogo inicial
   }
   return INITIAL_CARDS;
+};
+
+const loadCardsForUser = async (userId: string): Promise<PokemonCardItem[]> => {
+  try {
+    const userKey = getStorageKeyForUser(userId);
+    const saved =
+      (await AsyncStorage.getItem(userKey)) ??
+      (await AsyncStorage.getItem(STORAGE_KEY_PREFIX));
+    return mergeSavedCardsWithInitial(saved);
+  } catch {
+    return INITIAL_CARDS;
+  }
 };
 
 const getSetBackgroundStyle = (setId: string) => {
@@ -80,29 +82,12 @@ const getSetBackgroundStyle = (setId: string) => {
 };
 
 export default function App() {
-  const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => {
-    if (typeof window === 'undefined') return null;
-    try {
-      const raw = window.localStorage.getItem(SESSION_KEY);
-      return raw ? (JSON.parse(raw) as AuthUser) : null;
-    } catch {
-      return null;
-    }
-  });
-
-  const [cards, setCards] = useState<PokemonCardItem[]>(() => {
-    if (typeof window === 'undefined') return INITIAL_CARDS;
-    try {
-      const raw = window.localStorage.getItem(SESSION_KEY);
-      const parsedUser = raw ? (JSON.parse(raw) as AuthUser) : null;
-      if (parsedUser?.id) {
-        return loadCardsForUser(parsedUser.id);
-      }
-    } catch {
-      // Fallback para catálogo inicial
-    }
-    return INITIAL_CARDS;
-  });
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const [isBootstrapping, setIsBootstrapping] = useState<boolean>(true);
+  const [cards, setCards] = useState<PokemonCardItem[]>(INITIAL_CARDS);
+  const [cardsLoadedForUserId, setCardsLoadedForUserId] = useState<string | null>(
+    null
+  );
 
   const [selectedSetId, setSelectedSetId] = useState<string>(CARD_SETS[0].id);
   const [isSetPickerOpen, setIsSetPickerOpen] = useState<boolean>(false);
@@ -116,31 +101,63 @@ export default function App() {
   const usdToBrlRate = DEFAULT_USD_TO_BRL;
 
   useEffect(() => {
+    let active = true;
+    const restoreSession = async () => {
+      try {
+        const rawUser = await AsyncStorage.getItem(SESSION_KEY);
+        if (!active) return;
+        if (rawUser) {
+          const parsedUser = JSON.parse(rawUser) as AuthUser;
+          if (parsedUser?.id) {
+            setCurrentUser(parsedUser);
+          }
+        }
+      } catch {
+        // Ignora erro ao restaurar sessão
+      } finally {
+        if (active) {
+          setIsBootstrapping(false);
+        }
+      }
+    };
+    void restoreSession();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
     if (!currentUser) {
       setCards(INITIAL_CARDS);
+      setCardsLoadedForUserId(null);
       return;
     }
-    setCards(loadCardsForUser(currentUser.id));
-    setPage(0);
+
+    setCardsLoadedForUserId(null);
+    const loadUserData = async () => {
+      const loaded = await loadCardsForUser(currentUser.id);
+      if (!active) return;
+      setCards(loaded);
+      setPage(0);
+      setCardsLoadedForUserId(currentUser.id);
+    };
+    void loadUserData();
+
+    return () => {
+      active = false;
+    };
   }, [currentUser]);
 
   useEffect(() => {
-    if (!currentUser) return;
-    if (
-      Platform.OS === 'web' &&
-      typeof window !== 'undefined' &&
-      window.localStorage
-    ) {
-      try {
-        window.localStorage.setItem(
-          getStorageKeyForUser(currentUser.id),
-          JSON.stringify(cards)
-        );
-      } catch {
-        // Ignora caso exceda limite de armazenamento do navegador
-      }
-    }
-  }, [cards, currentUser]);
+    if (!currentUser || cardsLoadedForUserId !== currentUser.id) return;
+    AsyncStorage.setItem(
+      getStorageKeyForUser(currentUser.id),
+      JSON.stringify(cards)
+    ).catch(() => {
+      // Ignora erro ao persistir cartas
+    });
+  }, [cards, currentUser, cardsLoadedForUserId]);
 
   const currentSet = useMemo(
     () => CARD_SETS.find((s) => s.id === selectedSetId) ?? CARD_SETS[0],
@@ -329,17 +346,25 @@ export default function App() {
 
   const handleAuthenticated = (user: AuthUser) => {
     setCurrentUser(user);
-    if (typeof window !== 'undefined') {
-      window.localStorage.setItem(SESSION_KEY, JSON.stringify(user));
-    }
+    AsyncStorage.setItem(SESSION_KEY, JSON.stringify(user)).catch(() => {
+      // Ignora erro ao salvar sessão
+    });
   };
 
   const handleLogout = () => {
     setCurrentUser(null);
-    if (typeof window !== 'undefined') {
-      window.localStorage.removeItem(SESSION_KEY);
-    }
+    AsyncStorage.removeItem(SESSION_KEY).catch(() => {
+      // Ignora erro ao remover sessão
+    });
   };
+
+  if (isBootstrapping) {
+    return (
+      <View style={styles.loadingScreen}>
+        <ActivityIndicator size="large" color="#FACC15" />
+      </View>
+    );
+  }
 
   if (!currentUser) {
     return <AuthScreen onAuthenticated={handleAuthenticated} />;
@@ -687,6 +712,12 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
+  loadingScreen: {
+    flex: 1,
+    backgroundColor: '#0F172A',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   container: { flex: 1, padding: 14 },
   sessionBar: {
     flexDirection: 'row',
