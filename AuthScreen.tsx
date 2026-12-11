@@ -5,8 +5,8 @@ import {
   TextInput,
   TouchableOpacity,
   StyleSheet,
-  Platform,
 } from 'react-native';
+import { supabase } from './supabaseClient';
 
 export interface AuthUser {
   id: string;
@@ -15,18 +15,9 @@ export interface AuthUser {
   provider: 'local' | 'google';
 }
 
-interface StoredLocalAccount {
-  id: string;
-  name: string;
-  email: string;
-  password: string;
-}
-
 interface AuthScreenProps {
   onAuthenticated: (user: AuthUser) => void;
 }
-
-const ACCOUNTS_STORAGE_KEY = 'poke_binder_accounts_v1';
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
   const [mode, setMode] = useState<'login' | 'register'>('login');
@@ -34,103 +25,92 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [infoMessage, setInfoMessage] = useState<string | null>(null);
 
-  const readAccounts = (): StoredLocalAccount[] => {
-    if (Platform.OS !== 'web' || typeof window === 'undefined') return [];
-    try {
-      const raw = window.localStorage.getItem(ACCOUNTS_STORAGE_KEY);
-      return raw ? (JSON.parse(raw) as StoredLocalAccount[]) : [];
-    } catch {
-      return [];
-    }
-  };
-
-  const writeAccounts = (list: StoredLocalAccount[]) => {
-    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
-    try {
-      window.localStorage.setItem(ACCOUNTS_STORAGE_KEY, JSON.stringify(list));
-    } catch {
-      // Ignora erro de quota
-    }
-  };
-
-  const handleLocalSubmit = () => {
+  const handleSupabaseSubmit = async () => {
     setError(null);
+    setInfoMessage(null);
+
     const cleanEmail = email.trim().toLowerCase();
-    const cleanPassword = password.trim();
+    const cleanPassword = password;
 
     if (!cleanEmail || !cleanPassword) {
-      setError('Preencha usuário/e-mail e senha para continuar.');
+      setError('Preencha e-mail e senha para continuar.');
       return;
     }
 
-    const accounts = readAccounts();
+    setLoading(true);
 
-    if (mode === 'register') {
-      const displayName = name.trim() || cleanEmail.split('@')[0];
-      if (cleanPassword.length < 4) {
-        setError('A senha precisa ter pelo menos 4 caracteres.');
+    try {
+      if (mode === 'register') {
+        const displayName = name.trim() || cleanEmail.split('@')[0];
+
+        if (cleanPassword.length < 6) {
+          setError('A senha precisa ter pelo menos 6 caracteres.');
+          return;
+        }
+
+        const { data, error: signUpError } = await supabase.auth.signUp({
+          email: cleanEmail,
+          password: cleanPassword,
+          options: {
+            data: {
+              name: displayName,
+            },
+          },
+        });
+
+        if (signUpError) {
+          setError(signUpError.message || 'Não foi possível criar a conta.');
+          return;
+        }
+
+        if (data.session && data.user) {
+          onAuthenticated({
+            id: data.user.id,
+            name:
+              (data.user.user_metadata?.name as string | undefined) ||
+              displayName,
+            email: data.user.email || cleanEmail,
+            provider: 'local',
+          });
+        } else {
+          setInfoMessage(
+            'Conta criada! Verifique seu e-mail para confirmar e depois faça login.'
+          );
+          setMode('login');
+        }
         return;
       }
 
-      const exists = accounts.some((acc) => acc.email === cleanEmail);
-      if (exists) {
-        setError('Este usuário/e-mail já está cadastrado. Faça login.');
+      const { data, error: signInError } =
+        await supabase.auth.signInWithPassword({
+          email: cleanEmail,
+          password: cleanPassword,
+        });
+
+      if (signInError || !data.user) {
+        setError('E-mail ou senha inválidos.');
         return;
       }
 
-      const newAcc: StoredLocalAccount = {
-        id: `local_${Date.now()}`,
-        name: displayName,
-        email: cleanEmail,
-        password: cleanPassword,
-      };
-      writeAccounts([...accounts, newAcc]);
+      const resolvedName =
+        (data.user.user_metadata?.name as string | undefined) ||
+        cleanEmail.split('@')[0];
 
       onAuthenticated({
-        id: newAcc.id,
-        name: newAcc.name,
-        email: newAcc.email,
+        id: data.user.id,
+        name: resolvedName,
+        email: data.user.email || cleanEmail,
         provider: 'local',
       });
-      return;
+    } catch {
+      setError('Erro de conexão ao falar com o servidor de autenticação.');
+    } finally {
+      setLoading(false);
     }
-
-    // Modo Login
-    const matched = accounts.find(
-      (acc) => acc.email === cleanEmail && acc.password === cleanPassword
-    );
-
-    if (matched) {
-      onAuthenticated({
-        id: matched.id,
-        name: matched.name,
-        email: matched.email,
-        provider: 'local',
-      });
-      return;
-    }
-
-    // Se ainda não existe nenhuma conta salva no navegador, cria automaticamente no primeiro acesso
-    if (accounts.length === 0) {
-      const firstAcc: StoredLocalAccount = {
-        id: `local_${Date.now()}`,
-        name: cleanEmail.split('@')[0],
-        email: cleanEmail,
-        password: cleanPassword,
-      };
-      writeAccounts([firstAcc]);
-      onAuthenticated({
-        id: firstAcc.id,
-        name: firstAcc.name,
-        email: firstAcc.email,
-        provider: 'local',
-      });
-      return;
-    }
-
-    setError('Usuário ou senha inválidos.');
   };
 
   return (
@@ -152,6 +132,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
             onPress={() => {
               setMode('login');
               setError(null);
+              setInfoMessage(null);
             }}
           >
             <Text
@@ -168,6 +149,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
             onPress={() => {
               setMode('register');
               setError(null);
+              setInfoMessage(null);
             }}
           >
             <Text
@@ -198,7 +180,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
           autoCapitalize="none"
           autoCorrect={false}
           keyboardType="email-address"
-          placeholder="Usuário ou e-mail"
+          placeholder="Seu e-mail"
           placeholderTextColor="#9CA3AF"
         />
 
@@ -210,7 +192,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
             secureTextEntry={!showPassword}
             autoCapitalize="none"
             autoCorrect={false}
-            placeholder="Senha"
+            placeholder="Senha (mín. 6 caracteres)"
             placeholderTextColor="#9CA3AF"
           />
           <TouchableOpacity
@@ -224,11 +206,20 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
           </TouchableOpacity>
         </View>
 
+        {infoMessage && <Text style={styles.infoText}>{infoMessage}</Text>}
         {error && <Text style={styles.errorText}>{error}</Text>}
 
-        <TouchableOpacity style={styles.primaryBtn} onPress={handleLocalSubmit}>
+        <TouchableOpacity
+          style={[styles.primaryBtn, loading && styles.primaryBtnDisabled]}
+          onPress={handleSupabaseSubmit}
+          disabled={loading}
+        >
           <Text style={styles.primaryBtnText}>
-            {mode === 'login' ? 'Entrar no Álbum' : 'Cadastrar e Entrar'}
+            {loading
+              ? 'Aguarde...'
+              : mode === 'login'
+              ? 'Entrar no Álbum'
+              : 'Cadastrar e Entrar'}
           </Text>
         </TouchableOpacity>
       </View>
@@ -341,6 +332,12 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
   },
+  infoText: {
+    color: '#86EFAC',
+    fontSize: 12,
+    marginBottom: 10,
+    fontWeight: '600',
+  },
   errorText: {
     color: '#FCA5A5',
     fontSize: 12,
@@ -353,6 +350,9 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     alignItems: 'center',
     marginTop: 2,
+  },
+  primaryBtnDisabled: {
+    opacity: 0.6,
   },
   primaryBtnText: {
     color: '#FFFFFF',
