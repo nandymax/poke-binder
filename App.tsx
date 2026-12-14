@@ -22,6 +22,7 @@ import {
 import { CARD_SETS, INITIAL_CARDS } from './mockCards';
 import { BinderGrid } from './BinderGrid';
 import { RecordBinderModal } from './RecordBinderModal';
+import { CardCameraScanner } from './CardCameraScanner';
 import { Currency, Language, PokemonCardItem, SurpriseCardDraft } from './types';
 
 const SESSION_KEY = 'poke_binder_active_user_v1';
@@ -131,6 +132,7 @@ export default function App() {
   const [selectedSetId, setSelectedSetId] = useState<string>(CARD_SETS[0].id);
   const [isSetPickerOpen, setIsSetPickerOpen] = useState<boolean>(false);
   const [isRecordModalOpen, setIsRecordModalOpen] = useState<boolean>(false);
+  const [isCameraScannerOpen, setIsCameraScannerOpen] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [language, setLanguage] = useState<Language>('pt');
   const [currency, setCurrency] = useState<Currency>('BRL');
@@ -433,6 +435,19 @@ export default function App() {
     }
   };
 
+  const handleCameraCardMatched = (
+    matchedCard: PokemonCardItem,
+    capturedDataUrl: string
+  ) => {
+    handleSaveRecordedCard(matchedCard.id, capturedDataUrl);
+    if (matchedCard.setId !== selectedSetId) {
+      setSelectedSetId(matchedCard.setId);
+    }
+    setPage(0);
+    setSelectedCardId(matchedCard.id);
+    setIsCameraScannerOpen(false);
+  };
+
   const handleAddSurpriseCard = (draft: SurpriseCardDraft) => {
     const targetSetId = currentSet?.id ?? selectedSetId;
     const cardsInSet = cards.filter((c) => c.setId === targetSetId);
@@ -511,7 +526,7 @@ export default function App() {
 
   return (
     <SafeAreaView style={[styles.container, setBgStyle]}>
-     <ScrollView
+      <ScrollView
         style={styles.scrollArea}
         contentContainerStyle={[styles.scrollContent, { flexGrow: 1 }]}
         showsVerticalScrollIndicator={true}
@@ -537,12 +552,12 @@ export default function App() {
 
         {/* Cabeçalho com o Logo Poké Binder */}
         <View style={styles.headerLogoContainer}>
-        <Image
-          source={require('./assets/poke-binder-header.jpeg')}
-          style={styles.headerLogo}
-          resizeMode="cover"
-        />
-      </View>
+          <Image
+            source={require('./assets/poke-binder-header.jpeg')}
+            style={styles.headerLogo}
+            resizeMode="cover"
+          />
+        </View>
 
         {/* Seletor em Lista (Dropdown) para escolher a coleção */}
         <TouchableOpacity
@@ -594,6 +609,15 @@ export default function App() {
             onPress={() => toggleLangAndCurrency('en')}
           >
             <Text style={styles.btnText}>EN-US ($)</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.btn, { backgroundColor: '#059669' }]}
+            onPress={() => setIsCameraScannerOpen(true)}
+          >
+            <Text style={styles.btnText}>
+              {language === 'pt' ? 'Escanear Imagem' : 'Scan Card'}
+            </Text>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -663,6 +687,16 @@ export default function App() {
           </TouchableOpacity>
         </View>
       </ScrollView>
+
+      {/* Scanner Visual pela Câmera */}
+      <CardCameraScanner
+        visible={isCameraScannerOpen}
+        cards={cards}
+        activeSetId={currentSet?.id ?? selectedSetId}
+        language={language}
+        onClose={() => setIsCameraScannerOpen(false)}
+        onCardMatched={handleCameraCardMatched}
+      />
 
       {/* Modal de Gravação de Abertura de Booster */}
       <RecordBinderModal
@@ -931,8 +965,6 @@ const styles = StyleSheet.create({
     width: '100%',
     height: 200,
   },
-
-  // Estilo do Seletor em Lista (Dropdown)
   dropdownTrigger: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -963,7 +995,6 @@ const styles = StyleSheet.create({
     color: '#0F766E',
     paddingLeft: 8,
   },
-
   searchBox: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1043,8 +1074,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: 18,
   },
-
-  // Estilos do Modal da Lista de Coleções
   pickerModalCard: {
     width: '100%',
     maxWidth: 360,
@@ -1099,58 +1128,50 @@ const styles = StyleSheet.create({
     color: '#059669',
     marginLeft: 8,
   },
-
-  // Estilos do Modal da Carta
-  modalCard: {
-    width: '100%',
-    maxWidth: 360,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 14,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
-  },
   modalHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 10,
-  },
-  modalTitle: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: '#111827',
-    flex: 1,
-    paddingRight: 8,
+    marginBottom: 12,
   },
   modalCloseBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    backgroundColor: '#F3F4F6',
-    alignItems: 'center',
-    justifyContent: 'center',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
   },
   modalCloseText: {
-    fontSize: 15,
+    fontSize: 18,
     fontWeight: 'bold',
     color: '#374151',
   },
+  modalCard: {
+    width: '100%',
+    maxWidth: 400,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    padding: 16,
+  },
+  modalTitle: {
+    flex: 1,
+    fontSize: 17,
+    fontWeight: '700',
+    color: '#111827',
+    marginRight: 8,
+  },
   modalImage: {
     width: '100%',
-    height: 230,
+    height: 240,
     borderRadius: 10,
-    backgroundColor: '#F9FAFB',
+    backgroundColor: '#F3F4F6',
     marginBottom: 12,
   },
   detailsBox: {
     backgroundColor: '#F9FAFB',
     borderRadius: 8,
     padding: 10,
-    marginBottom: 12,
-    gap: 4,
     borderWidth: 1,
     borderColor: '#E5E7EB',
+    marginBottom: 12,
+    gap: 4,
   },
   detailLine: {
     fontSize: 13,
@@ -1162,23 +1183,25 @@ const styles = StyleSheet.create({
   },
   qtyRow: {
     flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 16,
     marginBottom: 12,
+    backgroundColor: '#F3F4F6',
+    padding: 8,
+    borderRadius: 8,
   },
   qtyBtn: {
+    backgroundColor: '#1F2937',
     width: 34,
     height: 34,
-    borderRadius: 8,
-    backgroundColor: '#E5E7EB',
-    alignItems: 'center',
+    borderRadius: 6,
     justifyContent: 'center',
+    alignItems: 'center',
   },
   qtyBtnText: {
+    color: '#FFFFFF',
     fontSize: 18,
-    fontWeight: 'bold',
-    color: '#111827',
+    fontWeight: '700',
   },
   qtyValue: {
     fontSize: 14,
@@ -1192,6 +1215,7 @@ const styles = StyleSheet.create({
   modalMainBtn: {
     flex: 1,
     paddingVertical: 10,
+    paddingHorizontal: 12,
     borderRadius: 8,
     alignItems: 'center',
   },
@@ -1199,13 +1223,14 @@ const styles = StyleSheet.create({
     backgroundColor: '#059669',
   },
   modalMissingBtn: {
-    backgroundColor: '#0F766E',
+    backgroundColor: '#2563EB',
   },
   modalPhotoBtn: {
+    backgroundColor: '#4B5563',
     paddingVertical: 10,
     paddingHorizontal: 12,
     borderRadius: 8,
-    backgroundColor: '#1D4ED8',
+    justifyContent: 'center',
     alignItems: 'center',
   },
 });
