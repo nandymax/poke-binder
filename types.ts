@@ -10,20 +10,23 @@ export interface CardSet {
 export interface PokemonCardItem {
   id: string;
   setId: string;
-  albumSlot: number;   // Posição no fichário (1, 2, 3...)
-  cardCode: string;    // Código na lista oficial (ex: "001", "158", "C 4")
-  cardNumber: string;  // Numeração formatada (ex: "001/158" ou "C 4")
+  albumSlot: number;          // Posição no fichário (1, 2, 3...)
+  cardCode: string;           // Código na lista oficial (ex: "001", "158", "C 4")
+  cardNumber: string;         // Numeração formatada (ex: "001/158" ou "C 4")
   namePt: string;
   nameEn: string;
   imageUrl: string;
+  referenceImageUrl?: string; // Imagem de referência para comparação visual na câmera
   priceUsd: number;
   owned: boolean;
   quantity: number;
 }
+
 export interface SurpriseCardDraft {
   namePt: string;
   nameEn: string;
   cardNumber: string;
   priceUsd: number;
   imageUrl?: string;
+  referenceImageUrl?: string;
 }

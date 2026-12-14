@@ -17,8 +17,13 @@ import { supabase } from './supabaseClient';
 import {
   deleteCardFromCloud,
   fetchUserBinderCards,
+  saveCardReferenceInCloud,
   upsertCardInCloud,
 } from './binderCloud';
+import {
+  applyDefaultReferenceImages,
+  buildReferenceUrlByCodeMap,
+} from './cardReferences';
 import { CARD_SETS, INITIAL_CARDS } from './mockCards';
 import { BinderGrid } from './BinderGrid';
 import { RecordBinderModal } from './RecordBinderModal';
@@ -28,6 +33,11 @@ import { Currency, Language, PokemonCardItem, SurpriseCardDraft } from './types'
 const SESSION_KEY = 'poke_binder_active_user_v1';
 const STORAGE_KEY_PREFIX = 'pokemon_30y_tracker_cards_v1';
 const DEFAULT_USD_TO_BRL = 5.8;
+const DEFAULT_REF_MAP = buildReferenceUrlByCodeMap();
+const CATALOG_WITH_REFS = applyDefaultReferenceImages(
+  INITIAL_CARDS,
+  DEFAULT_REF_MAP
+);
 
 const getStorageKeyForUser = (userId: string) => `${STORAGE_KEY_PREFIX}_${userId}`;
 
@@ -64,20 +74,30 @@ const loadLocalCardsForUser = (userId: string): PokemonCardItem[] => {
         const parsed: PokemonCardItem[] = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
           const savedMap = new Map(parsed.map((item) => [item.id, item]));
-          const mergedCatalog = INITIAL_CARDS.map(
-            (card) => savedMap.get(card.id) ?? card
-          );
-          const customSurpriseCards = parsed.filter(
-            (item) => !INITIAL_CARDS.some((base) => base.id === item.id)
+          const mergedCatalog = CATALOG_WITH_REFS.map((card) => {
+            const localItem = savedMap.get(card.id);
+            if (!localItem) return card;
+            return {
+              ...card,
+              ...localItem,
+              referenceImageUrl:
+                localItem.referenceImageUrl || card.referenceImageUrl,
+            };
+          });
+          const customSurpriseCards = applyDefaultReferenceImages(
+            parsed.filter(
+              (item) => !CATALOG_WITH_REFS.some((base) => base.id === item.id)
+            ),
+            DEFAULT_REF_MAP
           );
           return [...mergedCatalog, ...customSurpriseCards];
         }
       }
     } catch {
-      // Fallback para INITIAL_CARDS caso falhe a leitura do storage
+      // Fallback para catálogo inicial com referências
     }
   }
-  return INITIAL_CARDS;
+  return CATALOG_WITH_REFS;
 };
 
 const getSetBackgroundStyle = (setId: string) => {
@@ -116,7 +136,7 @@ export default function App() {
   });
 
   const [cards, setCards] = useState<PokemonCardItem[]>(() => {
-    if (typeof window === 'undefined') return INITIAL_CARDS;
+    if (typeof window === 'undefined') return CATALOG_WITH_REFS;
     try {
       const raw = window.localStorage.getItem(SESSION_KEY);
       const parsedUser = raw ? (JSON.parse(raw) as AuthUser) : null;
@@ -126,13 +146,14 @@ export default function App() {
     } catch {
       // Fallback para catálogo inicial
     }
-    return INITIAL_CARDS;
+    return CATALOG_WITH_REFS;
   });
 
   const [selectedSetId, setSelectedSetId] = useState<string>(CARD_SETS[0].id);
   const [isSetPickerOpen, setIsSetPickerOpen] = useState<boolean>(false);
   const [isRecordModalOpen, setIsRecordModalOpen] = useState<boolean>(false);
   const [isCameraScannerOpen, setIsCameraScannerOpen] = useState<boolean>(false);
+  const [isSavingReference, setIsSavingReference] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [language, setLanguage] = useState<Language>('pt');
   const [currency, setCurrency] = useState<Currency>('BRL');
@@ -153,14 +174,24 @@ export default function App() {
       }
 
       const rowMap = new Map(rows.map((r) => [r.card_id, r]));
+      const localMap = new Map(localCards.map((c) => [c.id, c]));
 
-      const mergedCatalog = INITIAL_CARDS.map((baseCard) => {
+      const mergedCatalog = CATALOG_WITH_REFS.map((baseCard) => {
         const cloudRow = rowMap.get(baseCard.id);
-        if (!cloudRow) return baseCard;
+        const localItem = localMap.get(baseCard.id);
+        const fallbackReference =
+          localItem?.referenceImageUrl || baseCard.referenceImageUrl;
+
+        if (!cloudRow) {
+          return {
+            ...baseCard,
+            ...(localItem ?? {}),
+            referenceImageUrl: fallbackReference,
+          };
+        }
 
         const meta = cloudRow.surprise_data;
-        const owned =
-          typeof meta?.owned === 'boolean' ? meta.owned : true;
+        const owned = typeof meta?.owned === 'boolean' ? meta.owned : true;
         const quantity =
           typeof meta?.quantity === 'number'
             ? meta.quantity
@@ -173,6 +204,7 @@ export default function App() {
           owned,
           quantity,
           imageUrl: cloudRow.captured_image_uri || baseCard.imageUrl,
+          referenceImageUrl: meta?.referenceImageUrl || fallbackReference,
         };
       });
 
@@ -180,8 +212,10 @@ export default function App() {
         .filter((r) => r.is_surprise && r.surprise_data)
         .map((r, idx) => {
           const d = r.surprise_data!;
+          const cardId = d.id || r.card_id;
+          const localSurprise = localMap.get(cardId);
           return {
-            id: d.id || r.card_id,
+            id: cardId,
             setId: d.setId || CARD_SETS[0].id,
             albumSlot: d.albumSlot || 900 + idx + 1,
             cardCode: d.cardCode || d.cardNumber || 'SURPRESA',
@@ -192,17 +226,20 @@ export default function App() {
             owned: typeof d.owned === 'boolean' ? d.owned : true,
             quantity: typeof d.quantity === 'number' ? d.quantity : 1,
             imageUrl: r.captured_image_uri || d.imageUrl || '',
+            referenceImageUrl:
+              d.referenceImageUrl || localSurprise?.referenceImageUrl || '',
           };
         });
 
-      const finalCards = [...mergedCatalog, ...surpriseList];
+      const finalCards = applyDefaultReferenceImages(
+        [...mergedCatalog, ...surpriseList],
+        DEFAULT_REF_MAP
+      );
       setCards(finalCards);
       writeLocalCache(userId, finalCards);
       setCloudNotice(null);
     } catch (err: any) {
-      setCloudNotice(
-        err?.message || 'Falha ao sincronizar com o Supabase.'
-      );
+      setCloudNotice(err?.message || 'Falha ao sincronizar com o Supabase.');
     }
   };
 
@@ -241,7 +278,7 @@ export default function App() {
         if (!active) return;
         if (!session?.user) {
           setCurrentUser(null);
-          setCards(INITIAL_CARDS);
+          setCards(CATALOG_WITH_REFS);
           if (typeof window !== 'undefined') {
             window.localStorage.removeItem(SESSION_KEY);
           }
@@ -262,7 +299,11 @@ export default function App() {
     if (!currentUser) return;
     writeLocalCache(currentUser.id, nextFullList);
 
-    if (updatedCard.quantity <= 0 && !updatedCard.owned) {
+    if (
+      updatedCard.quantity <= 0 &&
+      !updatedCard.owned &&
+      !updatedCard.referenceImageUrl
+    ) {
       void deleteCardFromCloud({
         userId: currentUser.id,
         cardId: updatedCard.id,
@@ -404,6 +445,9 @@ export default function App() {
       changed = {
         ...item,
         imageUrl: newUri,
+        referenceImageUrl: newUri.startsWith('data:image/')
+          ? newUri
+          : item.referenceImageUrl || newUri,
         owned: true,
         quantity: Math.max(1, item.quantity),
       };
@@ -414,6 +458,74 @@ export default function App() {
     if (changed) {
       persistCardChange(changed, nextList);
     }
+  };
+
+  const handleSaveReferenceForCard = (card: PokemonCardItem, dataUrl: string) => {
+    if (!currentUser) {
+      const nextList = cards.map((item) =>
+        item.id === card.id ? { ...item, referenceImageUrl: dataUrl } : item
+      );
+      setCards(nextList);
+      return;
+    }
+
+    setIsSavingReference(true);
+    setCloudNotice(null);
+
+    void saveCardReferenceInCloud({
+      userId: currentUser.id,
+      card,
+      referenceImageDataUrl: dataUrl,
+    })
+      .then((updatedCard) => {
+        setCards((prev) => {
+          const nextList = prev.map((item) =>
+            item.id === updatedCard.id
+              ? {
+                  ...item,
+                  referenceImageUrl: updatedCard.referenceImageUrl,
+                }
+              : item
+          );
+          writeLocalCache(currentUser.id, nextList);
+          return nextList;
+        });
+      })
+      .catch((err: any) => {
+        setCloudNotice(
+          err?.message || 'Erro ao salvar imagem de referência no Supabase.'
+        );
+      })
+      .finally(() => {
+        setIsSavingReference(false);
+      });
+  };
+
+  const handlePickReferenceImageWeb = (card: PokemonCardItem) => {
+    if (
+      Platform.OS !== 'web' ||
+      typeof document === 'undefined' ||
+      isSavingReference
+    ) {
+      return;
+    }
+
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/*';
+    input.onchange = () => {
+      const file = input.files?.[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === 'string') {
+          handleSaveReferenceForCard(card, reader.result);
+        }
+      };
+      reader.readAsDataURL(file);
+    };
+    input.click();
   };
 
   const handleSaveRecordedCard = (cardId: string, capturedImageUri?: string) => {
@@ -468,6 +580,7 @@ export default function App() {
       owned: true,
       quantity: 1,
       imageUrl: draft.imageUrl ?? '',
+      referenceImageUrl: draft.imageUrl ?? '',
     };
 
     const nextList = [...cards, newSurpriseCard];
@@ -512,7 +625,7 @@ export default function App() {
   const handleLogout = async () => {
     await supabase.auth.signOut().catch(() => {});
     setCurrentUser(null);
-    setCards(INITIAL_CARDS);
+    setCards(CATALOG_WITH_REFS);
     if (typeof window !== 'undefined') {
       window.localStorage.removeItem(SESSION_KEY);
     }
@@ -532,7 +645,6 @@ export default function App() {
         showsVerticalScrollIndicator={true}
         keyboardShouldPersistTaps="handled"
       >
-        {/* Barra superior de sessão */}
         <View style={styles.sessionBar}>
           <Text style={styles.sessionText} numberOfLines={1}>
             {currentUser.name}
@@ -550,7 +662,6 @@ export default function App() {
           </View>
         )}
 
-        {/* Cabeçalho com o Logo Poké Binder */}
         <View style={styles.headerLogoContainer}>
           <Image
             source={require('./assets/poke-binder-header.jpeg')}
@@ -559,7 +670,6 @@ export default function App() {
           />
         </View>
 
-        {/* Seletor em Lista (Dropdown) para escolher a coleção */}
         <TouchableOpacity
           style={styles.dropdownTrigger}
           activeOpacity={0.8}
@@ -632,7 +742,8 @@ export default function App() {
 
         <View style={styles.summary}>
           <Text style={styles.summaryText}>
-            {language === 'pt' ? 'Obtidas' : 'Owned'}: {ownedCount}/{baseSetCards.length}
+            {language === 'pt' ? 'Obtidas' : 'Owned'}: {ownedCount}/
+            {baseSetCards.length}
           </Text>
           <Text style={styles.summaryText}>
             {language === 'pt' ? 'Valor na coleção' : 'Collection value'}:{' '}
@@ -688,7 +799,6 @@ export default function App() {
         </View>
       </ScrollView>
 
-      {/* Scanner Visual pela Câmera */}
       <CardCameraScanner
         visible={isCameraScannerOpen}
         cards={cards}
@@ -698,7 +808,6 @@ export default function App() {
         onCardMatched={handleCameraCardMatched}
       />
 
-      {/* Modal de Gravação de Abertura de Booster */}
       <RecordBinderModal
         visible={isRecordModalOpen}
         cards={cards}
@@ -711,7 +820,6 @@ export default function App() {
         onAddSurpriseCardToAlbum={handleAddSurpriseCard}
       />
 
-      {/* Modal com a Lista de Coleções */}
       <Modal
         visible={isSetPickerOpen}
         transparent
@@ -741,7 +849,9 @@ export default function App() {
               keyExtractor={(item) => item.id}
               renderItem={({ item }) => {
                 const isSelected = item.id === currentSet.id;
-                const setCardCount = cards.filter((c) => c.setId === item.id).length;
+                const setCardCount = cards.filter(
+                  (c) => c.setId === item.id
+                ).length;
 
                 return (
                   <TouchableOpacity
@@ -773,7 +883,6 @@ export default function App() {
         </TouchableOpacity>
       </Modal>
 
-      {/* Modal de Visualização Ampliada da Carta */}
       <Modal
         visible={activeModalCard !== null}
         transparent
@@ -835,6 +944,21 @@ export default function App() {
                     ? 'Faltando'
                     : 'Missing'}
                 </Text>
+
+                <Text style={styles.detailLine}>
+                  <Text style={styles.detailLabel}>
+                    {language === 'pt'
+                      ? 'Imagem de referência: '
+                      : 'Reference image: '}
+                  </Text>
+                  {activeModalCard.referenceImageUrl
+                    ? language === 'pt'
+                      ? 'Cadastrada'
+                      : 'Saved'
+                    : language === 'pt'
+                    ? 'Não cadastrada'
+                    : 'Not set'}
+                </Text>
               </View>
 
               <View style={styles.qtyRow}>
@@ -846,7 +970,8 @@ export default function App() {
                 </TouchableOpacity>
 
                 <Text style={styles.qtyValue}>
-                  {language === 'pt' ? 'Cópias' : 'Copies'}: {activeModalCard.quantity}
+                  {language === 'pt' ? 'Cópias' : 'Copies'}:{' '}
+                  {activeModalCard.quantity}
                 </Text>
 
                 <TouchableOpacity
@@ -887,6 +1012,27 @@ export default function App() {
                   </Text>
                 </TouchableOpacity>
               </View>
+
+              {Platform.OS === 'web' && (
+                <TouchableOpacity
+                  style={[
+                    styles.modalRefBtn,
+                    isSavingReference && styles.disabledBtn,
+                  ]}
+                  disabled={isSavingReference}
+                  onPress={() => handlePickReferenceImageWeb(activeModalCard)}
+                >
+                  <Text style={styles.btnText}>
+                    {isSavingReference
+                      ? language === 'pt'
+                        ? 'Salvando referência...'
+                        : 'Saving reference...'
+                      : language === 'pt'
+                      ? 'Salvar Referência Visual (Supabase)'
+                      : 'Save Visual Reference (Supabase)'}
+                  </Text>
+                </TouchableOpacity>
+              )}
             </View>
           )}
         </View>
@@ -1232,5 +1378,16 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  modalRefBtn: {
+    marginTop: 8,
+    backgroundColor: '#0F766E',
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  disabledBtn: {
+    opacity: 0.55,
   },
 });

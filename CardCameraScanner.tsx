@@ -17,6 +17,13 @@ export interface CameraMatchResult {
   reason?: string;
 }
 
+interface InlineImagePart {
+  inlineData: {
+    mimeType: string;
+    data: string;
+  };
+}
+
 interface CardCameraScannerProps {
   visible: boolean;
   cards: PokemonCardItem[];
@@ -25,6 +32,9 @@ interface CardCameraScannerProps {
   onClose: () => void;
   onCardMatched: (card: PokemonCardItem, capturedDataUrl: string) => void;
 }
+
+const MAX_REFERENCE_IMAGES_PER_SCAN = 12;
+const MAX_CAPTURE_WIDTH = 900;
 
 const getGeminiApiKey = (): string | undefined => {
   if (typeof process !== 'undefined' && process.env) {
@@ -36,6 +46,63 @@ const getGeminiApiKey = (): string | undefined => {
   }
   return undefined;
 };
+
+function parseJsonSafe<T>(rawText: string | undefined, fallback: T): T {
+  if (!rawText) return fallback;
+  const cleaned = rawText
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  try {
+    return JSON.parse(cleaned) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+async function urlToInlinePart(url: string): Promise<InlineImagePart | null> {
+  try {
+    if (!url) return null;
+
+    if (url.startsWith('data:image/')) {
+      const match = url.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
+      if (!match) return null;
+      return {
+        inlineData: {
+          mimeType: match[1],
+          data: match[2],
+        },
+      };
+    }
+
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    if (!blob.type.startsWith('image/')) return null;
+
+    const base64 = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = String(reader.result || '');
+        const commaIdx = result.indexOf(',');
+        resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+      };
+      reader.onerror = () => reject(new Error('Falha ao ler imagem de referência'));
+      reader.readAsDataURL(blob);
+    });
+
+    if (!base64) return null;
+    return {
+      inlineData: {
+        mimeType: blob.type || 'image/jpeg',
+        data: base64,
+      },
+    };
+  } catch {
+    return null;
+  }
+}
 
 export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
   visible,
@@ -157,13 +224,18 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
     setErrorMsg(null);
     setStatusMsg(
       language === 'pt'
-        ? 'Analisando ilustração, raridade e numeração...'
-        : 'Analyzing artwork, rarity, and card number...'
+        ? 'Comparando foto da câmera com as imagens de referência...'
+        : 'Comparing camera capture against reference card images...'
     );
 
     try {
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
+      const scale =
+        video.videoWidth > MAX_CAPTURE_WIDTH
+          ? MAX_CAPTURE_WIDTH / video.videoWidth
+          : 1;
+      canvas.width = Math.round(video.videoWidth * scale);
+      canvas.height = Math.round(video.videoHeight * scale);
+
       const ctx = canvas.getContext('2d');
       if (!ctx) {
         throw new Error('Canvas context unavailable');
@@ -177,25 +249,55 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
         ? cards
         : cards.filter((c) => c.setId === activeSetId);
 
-      const candidateListText = candidates
+      // Prioriza cartas que possuem imagem de referência cadastrada
+      const withReference = candidates.filter((c) => Boolean(c.referenceImageUrl));
+      const withoutReference = candidates.filter((c) => !c.referenceImageUrl);
+      const orderedCandidates = [...withReference, ...withoutReference];
+
+      const refEntries: Array<{ card: PokemonCardItem; part: InlineImagePart }> = [];
+      for (const candidate of orderedCandidates) {
+        if (refEntries.length >= MAX_REFERENCE_IMAGES_PER_SCAN) break;
+        if (!candidate.referenceImageUrl) continue;
+
+        const part = await urlToInlinePart(candidate.referenceImageUrl);
+        if (part) {
+          refEntries.push({ card: candidate, part });
+        }
+      }
+
+      const candidateListText = orderedCandidates
+        .slice(0, 60)
         .map(
           (c) =>
-            `id="${c.id}" | set="${c.setId}" | num="${c.cardNumber}" | pt="${c.namePt}" | en="${c.nameEn}"`
+            `id="${c.id}" | set="${c.setId}" | num="${c.cardNumber}" | pt="${c.namePt}" | en="${c.nameEn}" | hasRef=${Boolean(
+              c.referenceImageUrl
+            )}`
         )
         .join('\n');
+
+      const referenceLegendText =
+        refEntries.length > 0
+          ? refEntries
+              .map(
+                (entry, idx) =>
+                  `Imagem #${idx + 2} (Referência) -> id="${entry.card.id}" | num="${entry.card.cardNumber}" | pt="${entry.card.namePt}" | en="${entry.card.nameEn}"`
+              )
+              .join('\n')
+          : 'Nenhuma imagem de referência foi anexada neste escopo.';
 
       const ai = new GoogleGenAI({ apiKey });
 
       const prompt = `
-Você é um especialista em identificar cartas de Pokémon TCG em português (PT-BR) e inglês (EN).
-Examine a imagem capturada pela câmera e diferencie cartas com nomes repetidos olhando para:
-1. Estilo visual / raridade (comum, incomum, rara, ex, Full Art, Ilustração Rara [IR], Ilustração Rara Especial [SIR], Rara Ultra [UR], Mega Rara Hiper [HR], edição clássica).
-2. Número da carta no canto inferior (ex.: 021/158, 187/188, C 4).
-3. Nome e detalhes visuais da carta.
+Você é um especialista em identificação visual de cartas de Pokémon TCG (PT-BR e EN).
+- A Imagem #1 (primeira imagem enviada) é a FOTO CAPTURADA PELA CÂMERA.
+- As imagens seguintes são IMAGENS DE REFERÊNCIA cadastradas das cartas:
+${referenceLegendText}
 
-Escolha o ID exato na lista de candidatos abaixo. Só retorne matched: true se houver correspondência clara.
+Para diferenciar cartas com o mesmo nome (ex.: versões repetidas, ex, IR, SIR, HR, clássicas ou futuristas):
+1. Compare diretamente a ilustração, borda, estilo de raridade e número no canto inferior da Imagem #1 com as imagens de referência.
+2. Se nenhuma imagem de referência bater, use a lista de candidatos abaixo apenas como apoio, mas só marque matched: true se houver correspondência visual segura.
 
-CANDIDATOS:
+CANDIDATOS DO ESCOPO:
 ${candidateListText}
       `.trim();
 
@@ -208,6 +310,7 @@ ${candidateListText}
               data: cleanBase64,
             },
           },
+          ...refEntries.map((entry) => entry.part),
           prompt,
         ],
         config: {
@@ -225,15 +328,16 @@ ${candidateListText}
         },
       });
 
-      const parsed: {
+      const parsed = parseJsonSafe<{
         matched?: boolean;
         cardId?: string;
         confidence?: number;
         reason?: string;
-      } = JSON.parse(response.text || '{"matched":false}');
+      }>(response.text, { matched: false });
 
       const matchedCard = parsed.cardId
-        ? cards.find((c) => c.id === parsed.cardId)
+        ? candidates.find((c) => c.id === parsed.cardId) ??
+          cards.find((c) => c.id === parsed.cardId)
         : undefined;
 
       if (parsed.matched && matchedCard) {
@@ -246,8 +350,8 @@ ${candidateListText}
       } else {
         setStatusMsg(
           language === 'pt'
-            ? 'Carta não reconhecida com segurança. Incline levemente para reduzir reflexo e tente de novo.'
-            : 'Could not confidently match the card. Tilt slightly to reduce glare and retry.'
+            ? 'Nenhuma referência bateu com segurança. Cadastre a imagem de referência da carta ou reduza o reflexo na tela.'
+            : 'No confident visual match found. Save a reference image for this card or reduce glare and retry.'
         );
       }
     } catch (err: any) {
