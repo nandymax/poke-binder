@@ -32,6 +32,12 @@ interface BoosterEntry {
 }
 
 function extractCardPrice(card: PokemonCardItem, language: Language): number {
+  if (language === 'pt') {
+    const classicPrice = getClassicCardPriceBrl(card);
+    if (typeof classicPrice === 'number') {
+      return classicPrice;
+    }
+  }
   const cardNum = (card.cardNumber || '').trim();
   const fixedBrl = FIXED_30TH_BRL_BY_NUMBER[cardNum];
 
@@ -48,6 +54,76 @@ function extractCardPrice(card: PokemonCardItem, language: Language): number {
     return Number((rawUsd * USD_TO_BRL_RATE).toFixed(2));
   }
   return Number(rawUsd.toFixed(2));
+}
+const CLASSIC_30TH_BRL_BY_KEY: Record<string, number> = {
+  // Preencha com os valores fixos em R$ desejados para cada carta da Coleção Clássica (C)
+  '58C': 0,
+  '4C': 0,
+  '18C': 0,
+  '69C': 0,
+  '25C': 0,
+  '106C:CELEBI': 0,
+  '149C': 0,
+  '5C': 0,
+  '19C': 0,
+  '108C': 0,
+  '11C:METAGROSS': 0,
+  '106C:PALKIA': 0,
+  '43C': 0,
+  '47C': 0,
+  '94C': 0,
+  '99C': 0,
+  '100C': 0,
+  '101C': 0,
+  '85C': 0,
+  '11C:GENESECT': 0,
+  '106C:GARDEVOIR': 0,
+  '41C': 0,
+  '89C': 0,
+  '57C': 0,
+  '33C': 0,
+  '138C': 0,
+  '50C': 0,
+  '114C': 0,
+  '123C': 0,
+  '203C': 0,
+};
+
+function normalizeClassicKey(card: PokemonCardItem): string[] {
+  const rawNum = (card.cardNumber || '').trim().toUpperCase();
+  const numPart =
+    (rawNum.split('/')[0] ?? rawNum).replace(/[^0-9]/g, '').replace(/^0+/, '') || '0';
+  const nameUpper = `${card.namePt || ''} ${card.nameEn || ''}`.toUpperCase();
+  const isClassic =
+    rawNum.includes('C') ||
+    nameUpper.includes('CLÁSSICA') ||
+    nameUpper.includes('CLASSIC');
+
+  if (!isClassic) return [];
+
+  const keys: string[] = [];
+  if (numPart === '106') {
+    if (nameUpper.includes('CELEBI')) keys.push('106C:CELEBI');
+    if (nameUpper.includes('PALKIA')) keys.push('106C:PALKIA');
+    if (nameUpper.includes('GARDEVOIR')) keys.push('106C:GARDEVOIR');
+  }
+  if (numPart === '11') {
+    if (nameUpper.includes('METAGROSS')) keys.push('11C:METAGROSS');
+    if (nameUpper.includes('GENESECT')) keys.push('11C:GENESECT');
+  }
+  keys.push(`${numPart}C`);
+  return keys;
+}
+
+function getClassicCardPriceBrl(card: PokemonCardItem): number | undefined {
+  const classicKeys = normalizeClassicKey(card);
+  for (const key of classicKeys) {
+    const classicVal = CLASSIC_30TH_BRL_BY_KEY[key];
+    if (typeof classicVal === 'number' && Number.isFinite(classicVal) && classicVal > 0) {
+      return Number(classicVal.toFixed(2));
+    }
+  }
+  return undefined;
 }
 function formatMoney(amount: number, language: Language): string {
   if (language === 'pt') {
