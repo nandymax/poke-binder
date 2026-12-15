@@ -1197,21 +1197,23 @@ const hasConfidence =
           {errorMsg && <Text style={styles.errorText}>{errorMsg}</Text>}
 
           <View style={styles.actions}>
-            <TouchableOpacity
-              style={[styles.scanBtn, isScanning && styles.disabledBtn]}
-              disabled={isScanning}
-              onPress={() => void handleScanCard()}
-            >
-              <Text style={styles.btnText}>
-                {isScanning
-                  ? language === 'pt'
-                    ? 'Identificando...'
-                    : 'Scanning...'
-                  : language === 'pt'
-                  ? 'Capturar e Identificar'
-                  : 'Capture & Identify'}
-              </Text>
-            </TouchableOpacity>
+            {!boosterMode && (
+              <TouchableOpacity
+                style={[styles.scanBtn, isScanning && styles.disabledBtn]}
+                disabled={isScanning}
+                onPress={() => void handleScanCard()}
+              >
+                <Text style={styles.btnText}>
+                  {isScanning
+                    ? language === 'pt'
+                      ? 'Identificando...'
+                      : 'Scanning...'
+                    : language === 'pt'
+                    ? 'Capturar e Identificar'
+                    : 'Capture & Identify'}
+                </Text>
+              </TouchableOpacity>
+            )}
 
             {boosterMode && (
               <TouchableOpacity
