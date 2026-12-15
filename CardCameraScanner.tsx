@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Modal,
   Platform,
+  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -24,11 +25,63 @@ interface InlineImagePart {
   };
 }
 
+interface BoosterEntry {
+  uid: string;
+  card: PokemonCardItem;
+  price: number;
+}
+
+function extractCardPrice(card: PokemonCardItem, language: Language): number {
+  const anyCard = card as unknown as Record<string, unknown>;
+  const candidates =
+    language === 'pt'
+      ? [
+          anyCard.pricePt,
+          anyCard.priceBrl,
+          anyCard.price_brl,
+          anyCard.price,
+          anyCard.value,
+          anyCard.priceEn,
+          anyCard.priceUsd,
+        ]
+      : [
+          anyCard.priceEn,
+          anyCard.priceUsd,
+          anyCard.price_usd,
+          anyCard.price,
+          anyCard.value,
+          anyCard.pricePt,
+          anyCard.priceBrl,
+        ];
+
+  for (const val of candidates) {
+    if (typeof val === 'number' && !Number.isNaN(val) && Number.isFinite(val)) {
+      return val;
+    }
+    if (typeof val === 'string') {
+      const normalized = val.replace(/[^\d,.-]/g, '').replace(',', '.');
+      const parsed = Number(normalized);
+      if (!Number.isNaN(parsed) && Number.isFinite(parsed)) {
+        return parsed;
+      }
+    }
+  }
+  return 0;
+}
+
+function formatMoney(amount: number, language: Language): string {
+  if (language === 'pt') {
+    return `R$ ${amount.toFixed(2).replace('.', ',')}`;
+  }
+  return `$ ${amount.toFixed(2)}`;
+}
+
 interface CardCameraScannerProps {
   visible: boolean;
   cards: PokemonCardItem[];
   activeSetId: string;
   language: Language;
+  initialBoosterMode?: boolean;
   onClose: () => void;
   onCardMatched: (card: PokemonCardItem, capturedDataUrl: string) => void;
 }
@@ -111,19 +164,118 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
   cards,
   activeSetId,
   language,
+  initialBoosterMode = false,
   onClose,
   onCardMatched,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordedChunksRef = useRef<BlobPart[]>([]);
+
+  const [boosterMode, setBoosterMode] = useState(initialBoosterMode);
+  const [isRecording, setIsRecording] = useState(false);
+  const [boosterItems, setBoosterItems] = useState<BoosterEntry[]>([]);
+  const [lastMatchedEntry, setLastMatchedEntry] = useState<BoosterEntry | null>(
+    null
+  );
+
+  const boosterTotal = boosterItems.reduce((sum, item) => sum + item.price, 0);
 
   const [isScanning, setIsScanning] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [searchAllSets, setSearchAllSets] = useState(false);
 
-  const stopCamera = () => {
+  const downloadRecordedVideo = (recorder: MediaRecorder | null) => {
+    if (recordedChunksRef.current.length === 0) return;
+    const mimeType = recorder?.mimeType || 'video/webm';
+    const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
+    const blob = new Blob(recordedChunksRef.current, { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `booster-${activeSetId || 'set'}-${Date.now()}.${ext}`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    recordedChunksRef.current = [];
+  };
+
+  const stopRecording = (shouldDownload = true) => {
+    const recorder = mediaRecorderRef.current;
+    mediaRecorderRef.current = null;
+    setIsRecording(false);
+
+    if (!recorder) {
+      if (!shouldDownload) recordedChunksRef.current = [];
+      return;
+    }
+
+    if (shouldDownload) {
+      recorder.onstop = () => {
+        downloadRecordedVideo(recorder);
+      };
+    } else {
+      recorder.onstop = () => {
+        recordedChunksRef.current = [];
+      };
+    }
+
+    if (recorder.state !== 'inactive') {
+      try {
+        recorder.stop();
+      } catch {
+        recordedChunksRef.current = [];
+      }
+    }
+  };
+
+  const startRecording = () => {
+    if (Platform.OS !== 'web' || isRecording) return;
+    const stream = streamRef.current;
+    if (!stream || typeof MediaRecorder === 'undefined') {
+      setErrorMsg(
+        language === 'pt'
+          ? 'Gravação de vídeo não suportada neste navegador.'
+          : 'Video recording is not supported in this browser.'
+      );
+      return;
+    }
+
+    try {
+      recordedChunksRef.current = [];
+      const recorder = new MediaRecorder(stream);
+
+      recorder.ondataavailable = (event) => {
+        if (event.data && event.data.size > 0) {
+          recordedChunksRef.current.push(event.data);
+        }
+      };
+
+      recorder.start(1000);
+      mediaRecorderRef.current = recorder;
+      setIsRecording(true);
+      setErrorMsg(null);
+    } catch {
+      setErrorMsg(
+        language === 'pt'
+          ? 'Não foi possível iniciar a gravação do booster.'
+          : 'Could not start booster recording.'
+      );
+    }
+  };
+
+  const handleFinishBooster = () => {
+    stopRecording(true);
+    setStatusMsg(
+      language === 'pt'
+        ? `Booster finalizado! ${boosterItems.length} cartas • Total: ${formatMoney(boosterTotal, language)}`
+        : `Booster finished! ${boosterItems.length} cards • Total: ${formatMoney(boosterTotal, language)}`
+    );
+  };
+ const stopCamera = () => {
+    stopRecording(false);
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
@@ -132,14 +284,22 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
       videoRef.current.srcObject = null;
     }
   };
-
-  useEffect(() => {
+ useEffect(() => {
     if (!visible) {
       stopCamera();
       setErrorMsg(null);
       setStatusMsg(null);
       setIsScanning(false);
+      setBoosterItems([]);
+      setLastMatchedEntry(null);
+      setBoosterMode(false);
       return;
+    }
+
+    setBoosterMode(initialBoosterMode);
+    if (initialBoosterMode) {
+      setBoosterItems([]);
+      setLastMatchedEntry(null);
     }
 
     if (
@@ -179,6 +339,23 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
           videoRef.current.srcObject = stream;
           await videoRef.current.play().catch(() => {});
         }
+
+        if (initialBoosterMode && typeof MediaRecorder !== 'undefined') {
+          try {
+            recordedChunksRef.current = [];
+            const recorder = new MediaRecorder(stream);
+            recorder.ondataavailable = (event) => {
+              if (event.data && event.data.size > 0) {
+                recordedChunksRef.current.push(event.data);
+              }
+            };
+            recorder.start(1000);
+            mediaRecorderRef.current = recorder;
+            setIsRecording(true);
+          } catch {
+            // Se falhar ao iniciar automático, pode clicar em Gravar manualmente
+          }
+        }
       } catch {
         if (!cancelled) {
           setErrorMsg(
@@ -196,7 +373,7 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
       cancelled = true;
       stopCamera();
     };
-  }, [visible, language]);
+  }, [visible, language, initialBoosterMode]);
 
   const handleScanCard = async () => {
     if (Platform.OS !== 'web' || isScanning) return;
@@ -343,18 +520,25 @@ ${candidateListText}
         : undefined;
 
       if (parsed.matched && matchedCard) {
+        const unitPrice = extractCardPrice(matchedCard, language);
+
         setStatusMsg(
           language === 'pt'
-            ? `Identificada: ${matchedCard.namePt} (${matchedCard.cardNumber})`
-            : `Matched: ${matchedCard.nameEn} (${matchedCard.cardNumber})`
+            ? `Identificada: ${matchedCard.namePt} (${matchedCard.cardNumber}) • ${formatMoney(unitPrice, language)}`
+            : `Matched: ${matchedCard.nameEn} (${matchedCard.cardNumber}) • ${formatMoney(unitPrice, language)}`
         );
-        onCardMatched(matchedCard, dataUrl);
-      } else {
-        setStatusMsg(
-          language === 'pt'
-            ? 'Nenhuma referência bateu com segurança. Cadastre a imagem de referência da carta ou reduza o reflexo na tela.'
-            : 'No confident visual match found. Save a reference image for this card or reduce glare and retry.'
-        );
+
+        if (boosterMode) {
+          const newEntry: BoosterEntry = {
+            uid: `${matchedCard.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            card: matchedCard,
+            price: unitPrice,
+          };
+          setLastMatchedEntry(newEntry);
+          setBoosterItems((prev) => [...prev, newEntry]);
+        } else {
+          onCardMatched(matchedCard, dataUrl);
+        }
       }
     } catch (err: any) {
       setErrorMsg(
@@ -379,7 +563,11 @@ ${candidateListText}
         <View style={styles.modalCard}>
           <View style={styles.header}>
             <Text style={styles.title}>
-              {language === 'pt'
+              {boosterMode
+                ? language === 'pt'
+                  ? 'Gravar & Escanear Booster'
+                  : 'Record & Scan Booster'
+                : language === 'pt'
                 ? 'Reconhecer Carta pela Câmera'
                 : 'Scan Card by Image'}
             </Text>
@@ -388,20 +576,46 @@ ${candidateListText}
             </TouchableOpacity>
           </View>
 
-          <TouchableOpacity
-            style={styles.scopeToggle}
-            onPress={() => setSearchAllSets((prev) => !prev)}
-          >
-            <Text style={styles.scopeText}>
-              {language === 'pt'
-                ? searchAllSets
-                  ? 'Escopo: Todas as coleções (toque p/ coleção atual)'
-                  : 'Escopo: Coleção atual (toque p/ todas as coleções)'
-                : searchAllSets
-                ? 'Scope: All sets (tap for current set)'
-                : 'Scope: Current set (tap for all sets)'}
-            </Text>
-          </TouchableOpacity>
+          <View style={styles.topControlsRow}>
+            <TouchableOpacity
+              style={styles.scopeToggle}
+              onPress={() => setSearchAllSets((prev) => !prev)}
+            >
+              <Text style={styles.scopeText}>
+                {language === 'pt'
+                  ? searchAllSets
+                    ? 'Escopo: Todas as coleções'
+                    : 'Escopo: Coleção atual'
+                  : searchAllSets
+                  ? 'Scope: All sets'
+                  : 'Scope: Current set'}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[
+                styles.boosterToggle,
+                boosterMode && styles.boosterToggleActive,
+              ]}
+              onPress={() => {
+                const next = !boosterMode;
+                setBoosterMode(next);
+                if (!next && isRecording) {
+                  stopRecording(false);
+                }
+              }}
+            >
+              <Text style={styles.scopeText}>
+                {boosterMode
+                  ? language === 'pt'
+                    ? 'Modo Booster: ON'
+                    : 'Booster Mode: ON'
+                  : language === 'pt'
+                  ? 'Modo Booster: OFF'
+                  : 'Booster Mode: OFF'}
+              </Text>
+            </TouchableOpacity>
+          </View>
 
           {Platform.OS === 'web' ? (
             <View style={styles.cameraBox}>
@@ -419,6 +633,14 @@ ${candidateListText}
               <View style={styles.guideOverlay} pointerEvents="none">
                 <View style={styles.guideFrame} />
               </View>
+
+              {isRecording && (
+                <View style={styles.recBadge} pointerEvents="none">
+                  <View style={styles.recDot} />
+                  <Text style={styles.recText}>REC</Text>
+                </View>
+              )}
+
               <canvas ref={canvasRef} style={{ display: 'none' }} />
             </View>
           ) : (
@@ -428,6 +650,55 @@ ${candidateListText}
                   ? 'Câmera web disponível no navegador.'
                   : 'Web camera available in browser.'}
               </Text>
+            </View>
+          )}
+
+          {boosterMode && (
+            <View style={styles.boosterPanel}>
+              <View style={styles.boosterStatsRow}>
+                <View style={styles.statBox}>
+                  <Text style={styles.statLabel}>
+                    {language === 'pt' ? 'CARTA ATUAL' : 'CURRENT CARD'}
+                  </Text>
+                  <Text style={styles.statValue} numberOfLines={1}>
+                    {lastMatchedEntry
+                      ? `${
+                          language === 'pt'
+                            ? lastMatchedEntry.card.namePt
+                            : lastMatchedEntry.card.nameEn
+                        } (${formatMoney(lastMatchedEntry.price, language)})`
+                      : '—'}
+                  </Text>
+                </View>
+
+                <View style={styles.statBox}>
+                  <Text style={styles.statLabel}>
+                    {language === 'pt'
+                      ? `TOTAL BOOSTER (${boosterItems.length})`
+                      : `BOOSTER TOTAL (${boosterItems.length})`}
+                  </Text>
+                  <Text style={styles.statTotal}>
+                    {formatMoney(boosterTotal, language)}
+                  </Text>
+                </View>
+              </View>
+
+              {boosterItems.length > 0 && (
+                <ScrollView style={styles.boosterList} nestedScrollEnabled>
+                  {boosterItems.map((entry, idx) => (
+                    <View key={entry.uid} style={styles.boosterItemRow}>
+                      <Text style={styles.boosterItemText} numberOfLines={1}>
+                        {idx + 1}.{' '}
+                        {language === 'pt' ? entry.card.namePt : entry.card.nameEn}{' '}
+                        ({entry.card.cardNumber})
+                      </Text>
+                      <Text style={styles.boosterItemPrice}>
+                        {formatMoney(entry.price, language)}
+                      </Text>
+                    </View>
+                  ))}
+                </ScrollView>
+              )}
             </View>
           )}
 
@@ -451,12 +722,32 @@ ${candidateListText}
               </Text>
             </TouchableOpacity>
 
+            {boosterMode && (
+              <TouchableOpacity
+                style={isRecording ? styles.stopBtn : styles.recBtn}
+                onPress={() =>
+                  isRecording ? handleFinishBooster() : startRecording()
+                }
+              >
+                <Text style={styles.btnText}>
+                  {isRecording
+                    ? language === 'pt'
+                      ? 'Finalizar & Baixar'
+                      : 'Finish & Save'
+                    : language === 'pt'
+                    ? 'Gravar'
+                    : 'Record'}
+                </Text>
+              </TouchableOpacity>
+            )}
+
             <TouchableOpacity style={styles.cancelBtn} onPress={onClose}>
               <Text style={styles.btnText}>
                 {language === 'pt' ? 'Fechar' : 'Close'}
               </Text>
             </TouchableOpacity>
           </View>
+        
         </View>
       </View>
     </Modal>
@@ -515,9 +806,106 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     textAlign: 'center',
   },
+  topControlsRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 10,
+  },
+  boosterToggle: {
+    backgroundColor: 'rgba(55, 65, 81, 0.7)',
+    borderRadius: 8,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.2)',
+  },
+  boosterToggleActive: {
+    backgroundColor: 'rgba(185, 28, 28, 0.65)',
+    borderColor: '#FCA5A5',
+  },
+  recBadge: {
+    position: 'absolute',
+    top: 10,
+    left: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(153, 27, 27, 0.88)',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  recDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#FCA5A5',
+  },
+  recText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  boosterPanel: {
+    marginTop: 10,
+    backgroundColor: 'rgba(31, 41, 55, 0.85)',
+    borderRadius: 10,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(250, 204, 21, 0.35)',
+  },
+  boosterStatsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  statBox: {
+    flex: 1,
+  },
+  statLabel: {
+    color: '#9CA3AF',
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  statValue: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
+    marginTop: 2,
+  },
+  statTotal: {
+    color: '#34D399',
+    fontSize: 15,
+    fontWeight: '800',
+    marginTop: 2,
+  },
+  boosterList: {
+    maxHeight: 84,
+    marginTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255, 255, 255, 0.1)',
+    paddingTop: 6,
+  },
+  boosterItemRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 2,
+    gap: 8,
+  },
+  boosterItemText: {
+    flex: 1,
+    color: '#E5E7EB',
+    fontSize: 11,
+  },
+  boosterItemPrice: {
+    color: '#FDE047',
+    fontSize: 11,
+    fontWeight: '700',
+  },
   cameraBox: {
     width: '100%',
-    height: 300,
+    height: 260,
     borderRadius: 10,
     overflow: 'hidden',
     backgroundColor: '#000000',
@@ -570,14 +958,14 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#059669',
     paddingVertical: 10,
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
     borderRadius: 8,
     alignItems: 'center',
   },
   cancelBtn: {
     backgroundColor: '#374151',
     paddingVertical: 10,
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
     borderRadius: 8,
     alignItems: 'center',
   },
@@ -587,6 +975,21 @@ const styles = StyleSheet.create({
   btnText: {
     color: '#FFFFFF',
     fontWeight: '700',
-    fontSize: 13,
+    fontSize: 12,
   },
+  recBtn: {
+    backgroundColor: '#DC2626',
+    paddingVertical: 10,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  stopBtn: {
+    backgroundColor: '#D97706',
+    paddingVertical: 10,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  
 });
