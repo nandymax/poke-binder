@@ -32,28 +32,40 @@ interface BoosterEntry {
 }
 
 function extractCardPrice(card: PokemonCardItem, language: Language): number {
-  if (language === 'pt') {
+ if (language === 'pt') {
     const classicPrice = getClassicCardPriceBrl(card);
     if (typeof classicPrice === 'number') {
       return classicPrice;
     }
   }
-  const cardNum = (card.cardNumber || '').trim();
-  const fixedBrl = FIXED_30TH_BRL_BY_NUMBER[cardNum];
 
-  if (language === 'pt' && typeof fixedBrl === 'number' && Number.isFinite(fixedBrl)) {
+  const hasRegisteredUsd =
+    typeof card.priceUsd === 'number' &&
+    Number.isFinite(card.priceUsd) &&
+    card.priceUsd > 0;
+
+  if (hasRegisteredUsd) {
+    if (language === 'pt') {
+      return Number(((card.priceUsd as number) * USD_TO_BRL_RATE).toFixed(2));
+    }
+    return Number((card.priceUsd as number).toFixed(2));
+  }
+
+  const cardNum = (card.cardNumber || '').trim();
+  const prefix = cardNum.split('/')[0]?.trim();
+  const as128Num = prefix ? `${prefix.padStart(3, '0')}/128` : '';
+
+  const fixedBrl =
+    language === 'pt'
+      ? FIXED_30TH_BRL_BY_NUMBER[cardNum] ??
+        (as128Num ? FIXED_30TH_BRL_BY_NUMBER[as128Num] : undefined)
+      : undefined;
+
+  if (typeof fixedBrl === 'number' && Number.isFinite(fixedBrl)) {
     return Number(fixedBrl.toFixed(2));
   }
 
-  const rawUsd =
-    typeof card.priceUsd === 'number' && Number.isFinite(card.priceUsd)
-      ? card.priceUsd
-      : 0;
-
-  if (language === 'pt') {
-    return Number((rawUsd * USD_TO_BRL_RATE).toFixed(2));
-  }
-  return Number(rawUsd.toFixed(2));
+  return 0;
 }
 const CLASSIC_30TH_BRL_BY_KEY: Record<string, number> = {
   // Preencha com os valores fixos em R$ desejados para cada carta da Coleção Clássica (C)
