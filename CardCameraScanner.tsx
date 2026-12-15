@@ -36,13 +36,15 @@ interface CardCameraScannerProps {
 const MAX_REFERENCE_IMAGES_PER_SCAN = 12;
 const MAX_CAPTURE_WIDTH = 900;
 
+
+
 const getGeminiApiKey = (): string | undefined => {
   if (typeof process !== 'undefined' && process.env) {
-    return (
-      process.env.EXPO_PUBLIC_GEMINI_API_KEY ||
-      process.env.VITE_GEMINI_API_KEY ||
-      process.env.GEMINI_API_KEY
-    );
+    const key =
+      process.env.EXPO_PUBLIC_GEMINI_API_KEY || process.env.GEMINI_API_KEY;
+    if (typeof key === 'string' && key.trim().length > 0) {
+      return key.trim();
+    }
   }
   return undefined;
 };
