@@ -576,28 +576,48 @@ const [boosterItems, setBoosterItems] = useState<BoosterEntry[]>([]);
         }
 
         const { totalText, currentText, recentLines } = boosterOverlayRef.current;
-        const panelHeight = 148;
-        const yBase = recCanvas.height - panelHeight;
+        const centerX = recCanvas.width / 2;
+        const topPadding = 18;
+        const lineHeight = 26;
+        const hasCurrent = Boolean(currentText && currentText !== '—');
+        const extraLines = (hasCurrent ? 1 : 0) + recentLines.length;
+        const boxHeight = topPadding + (1 + extraLines) * lineHeight + 14;
 
-        ctx.fillStyle = 'rgba(17, 24, 39, 0.85)';
-        ctx.fillRect(16, yBase, recCanvas.width - 32, panelHeight - 12);
+        ctx.save();
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
+        ctx.fillRect(0, 0, recCanvas.width, boxHeight);
 
-        ctx.fillStyle = '#34D399';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        let y = topPadding;
+
+        ctx.fillStyle = '#4ADE80';
         ctx.font = 'bold 22px sans-serif';
-        ctx.fillText(totalText, 30, yBase + 32);
+        ctx.fillText(totalText, centerX, y);
+        y += lineHeight;
 
-        ctx.fillStyle = '#FDE047';
-        ctx.font = 'bold 19px sans-serif';
-        ctx.fillText(`Atual: ${currentText}`, 30, yBase + 60);
+        if (hasCurrent) {
+          ctx.fillStyle = '#FACC15';
+          ctx.font = 'bold 18px sans-serif';
+          ctx.fillText(
+            language === 'pt' ? `Atual: ${currentText}` : `Current: ${currentText}`,
+            centerX,
+            y
+          );
+          y += lineHeight;
+        }
 
-        ctx.fillStyle = '#F3F4F6';
+        ctx.fillStyle = '#FFFFFF';
         ctx.font = '16px sans-serif';
-        recentLines.forEach((line, idx) => {
-          ctx.fillText(line, 30, yBase + 86 + idx * 18);
+        recentLines.forEach((line) => {
+          ctx.fillText(line, centerX, y);
+          y += lineHeight;
         });
+        ctx.restore();
 
         recordRafRef.current = requestAnimationFrame(renderOverlayFrame);
       };
+       
 
       renderOverlayFrame();
 
@@ -1053,7 +1073,37 @@ const hasConfidence =
               <View style={styles.guideOverlay} pointerEvents="none">
                 <View style={styles.guideFrame} />
               </View>
-
+{boosterMode && (
+              <View style={styles.boosterTopBanner} pointerEvents="none">
+                <Text style={styles.boosterTopTotal}>
+                  {language === 'pt'
+                    ? `TOTAL BOOSTER (${boosterItems.length}): ${formatMoney(boosterTotal, language)}`
+                    : `BOOSTER TOTAL (${boosterItems.length}): ${formatMoney(boosterTotal, language)}`}
+                </Text>
+                {lastMatchedEntry && (
+                  <Text style={styles.boosterTopCurrent}>
+                    {`${language === 'pt' ? 'Atual' : 'Current'}: ${
+                      language === 'pt'
+                        ? lastMatchedEntry.card.namePt
+                        : lastMatchedEntry.card.nameEn
+                    } (${lastMatchedEntry.card.cardNumber}) - ${formatMoney(
+                      lastMatchedEntry.price,
+                      language
+                    )}`}
+                  </Text>
+                )}
+                {boosterItems.slice(-4).map((item, idx) => (
+                  <Text key={item.uid} style={styles.boosterTopItem}>
+                    {`${idx + 1}. ${
+                      language === 'pt' ? item.card.namePt : item.card.nameEn
+                    } (${item.card.cardNumber}) • ${formatMoney(
+                      item.price,
+                      language
+                    )}`}
+                  </Text>
+                ))}
+              </View>
+            )}
               {isRecording && (
                 <View style={styles.recBadge} pointerEvents="none">
                   <View style={styles.recDot} />
@@ -1252,6 +1302,37 @@ const styles = StyleSheet.create({
     gap: 8,
     marginBottom: 10,
   },
+  boosterTopBanner: {
+  position: 'absolute',
+  top: 0,
+  left: 0,
+  right: 0,
+  backgroundColor: 'rgba(15, 23, 42, 0.84)',
+  paddingVertical: 10,
+  paddingHorizontal: 14,
+  alignItems: 'center',
+  justifyContent: 'center',
+  zIndex: 15,
+},
+boosterTopTotal: {
+  color: '#4ADE80',
+  fontSize: 16,
+  fontWeight: '800',
+  textAlign: 'center',
+},
+boosterTopCurrent: {
+  color: '#FACC15',
+  fontSize: 13,
+  fontWeight: '700',
+  textAlign: 'center',
+  marginTop: 2,
+},
+boosterTopItem: {
+  color: '#FFFFFF',
+  fontSize: 12,
+  textAlign: 'center',
+  marginTop: 2,
+},
   boosterToggle: {
     backgroundColor: 'rgba(55, 65, 81, 0.7)',
     borderRadius: 8,
@@ -1265,17 +1346,18 @@ const styles = StyleSheet.create({
     borderColor: '#FCA5A5',
   },
   recBadge: {
-    position: 'absolute',
-    top: 10,
-    left: 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: 'rgba(153, 27, 27, 0.88)',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 999,
-  },
+  position: 'absolute',
+  top: 10,
+  left: 10,
+  zIndex: 20,
+  flexDirection: 'row',
+  alignItems: 'center',
+  gap: 6,
+  backgroundColor: 'rgba(153, 27, 27, 0.88)',
+  paddingHorizontal: 8,
+  paddingVertical: 4,
+  borderRadius: 999,
+},
   recDot: {
     width: 8,
     height: 8,
