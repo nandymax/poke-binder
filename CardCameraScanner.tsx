@@ -479,6 +479,10 @@ Para diferenciar cartas com o mesmo nome (ex.: versões repetidas, ex, IR, SIR, 
 
 CANDIDATOS DO ESCOPO:
 ${candidateListText}
+
+3. Quando matched for true, preencha também uma estimativa aproximada de mercado para a carta identificada:
+   - Se language for pt, priorize approxPriceBrl (em reais, ex.: 12.50), e se souber em dólar, preencha approxPriceUsd também.
+   - Se não tiver segurança no valor, deixe omitido ou 0 para usarmos o valor base do cadastro.
       `.trim();
 
       const response = await ai.models.generateContent({
@@ -501,6 +505,8 @@ ${candidateListText}
               matched: { type: Type.BOOLEAN },
               cardId: { type: Type.STRING },
               confidence: { type: Type.NUMBER },
+              approxPriceBrl: { type: Type.NUMBER },
+              approxPriceUsd: { type: Type.NUMBER },
               reason: { type: Type.STRING },
             },
             required: ['matched'],
@@ -512,6 +518,8 @@ ${candidateListText}
         matched?: boolean;
         cardId?: string;
         confidence?: number;
+        approxPriceBrl?: number;
+        approxPriceUsd?: number;
         reason?: string;
       }>(response.text, { matched: false });
 
@@ -521,7 +529,24 @@ ${candidateListText}
         : undefined;
 
       if (parsed.matched && matchedCard) {
-        const unitPrice = extractCardPrice(matchedCard, language);
+        const fallbackPrice = extractCardPrice(matchedCard, language);
+        const aiBrl =
+          typeof parsed.approxPriceBrl === 'number' &&
+          Number.isFinite(parsed.approxPriceBrl) &&
+          parsed.approxPriceBrl > 0
+            ? parsed.approxPriceBrl
+            : undefined;
+        const aiUsd =
+          typeof parsed.approxPriceUsd === 'number' &&
+          Number.isFinite(parsed.approxPriceUsd) &&
+          parsed.approxPriceUsd > 0
+            ? parsed.approxPriceUsd
+            : undefined;
+
+        const unitPrice =
+          language === 'pt'
+            ? aiBrl ?? (aiUsd ? Number((aiUsd * 5.5).toFixed(2)) : fallbackPrice)
+            : aiUsd ?? (aiBrl ? Number((aiBrl / 5.5).toFixed(2)) : fallbackPrice);
 
         setStatusMsg(
           language === 'pt'
