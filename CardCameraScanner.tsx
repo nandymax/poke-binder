@@ -1503,18 +1503,22 @@ boosterTopItem: {
     fontSize: 12,
   },
   recBtn: {
+    flex: 1,
     backgroundColor: '#DC2626',
-    paddingVertical: 10,
-    paddingHorizontal: 10,
+    paddingVertical: 13,
+    paddingHorizontal: 14,
     borderRadius: 8,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   stopBtn: {
+    flex: 1,
     backgroundColor: '#D97706',
-    paddingVertical: 10,
-    paddingHorizontal: 10,
+    paddingVertical: 13,
+    paddingHorizontal: 14,
     borderRadius: 8,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   
 });
