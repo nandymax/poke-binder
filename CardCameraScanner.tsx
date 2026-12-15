@@ -430,15 +430,42 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
 
   const [boosterMode, setBoosterMode] = useState(initialBoosterMode);
   const [isRecording, setIsRecording] = useState(false);
-  const [boosterItems, setBoosterItems] = useState<BoosterEntry[]>([]);
+  const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
+  const openCameraStream = async (
+    targetFacing: 'environment' | 'user' = facingMode
+  ) => {
+    setErrorMsg(null);
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: {
+        facingMode: { ideal: targetFacing },
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+      },
+      audio: false,
+    });
+
+    streamRef.current = stream;
+    if (videoRef.current) {
+      videoRef.current.srcObject = stream;
+      await videoRef.current.play().catch(() => {});
+    }
+    return stream;
+  };
+
+const [boosterItems, setBoosterItems] = useState<BoosterEntry[]>([]);
   const [lastMatchedEntry, setLastMatchedEntry] = useState<BoosterEntry | null>(
     null
   );
 
   const boosterTotal = boosterItems.reduce((sum, item) => sum + item.price, 0);
-const lastBoosterCardIdRef = useRef<string | null>(null);
+  const lastBoosterCardIdRef = useRef<string | null>(null);
 
-const recordCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const recordCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const recordRafRef = useRef<number | null>(null);
   const boosterOverlayRef = useRef({
     totalText: '',
@@ -461,6 +488,7 @@ const recordCanvasRef = useRef<HTMLCanvasElement | null>(null);
       ),
     };
   }, [boosterItems, boosterTotal, lastMatchedEntry, language]);
+
   const [isScanning, setIsScanning] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -479,7 +507,8 @@ const recordCanvasRef = useRef<HTMLCanvasElement | null>(null);
     setTimeout(() => URL.revokeObjectURL(url), 5000);
     recordedChunksRef.current = [];
   };
-const stopCanvasLoop = () => {
+
+  const stopCanvasLoop = () => {
     if (recordRafRef.current !== null) {
       cancelAnimationFrame(recordRafRef.current);
       recordRafRef.current = null;
@@ -606,7 +635,8 @@ const stopCanvasLoop = () => {
         : `Booster finished! ${boosterItems.length} cards • Total: ${formatMoney(boosterTotal, language)}`
     );
   };
- const stopCamera = () => {
+
+  const stopCamera = () => {
     stopRecording(false);
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((track) => track.stop());
@@ -616,7 +646,42 @@ const stopCanvasLoop = () => {
       videoRef.current.srcObject = null;
     }
   };
- useEffect(() => {
+
+  const handleToggleCamera = async () => {
+    if (Platform.OS !== 'web' || isScanning) return;
+    const nextFacing: 'environment' | 'user' =
+      facingMode === 'environment' ? 'user' : 'environment';
+    setFacingMode(nextFacing);
+
+    try {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((track) => track.stop());
+        streamRef.current = null;
+      }
+
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: { ideal: nextFacing },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
+        audio: false,
+      });
+
+      streamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play().catch(() => {});
+      }
+    } catch {
+      setErrorMsg(
+        language === 'pt'
+          ? 'Não foi possível alternar para a outra câmera.'
+          : 'Could not switch to the other camera.'
+      );
+    }
+  };
+  useEffect(() => {
     if (!visible) {
       stopCamera();
       setErrorMsg(null);
@@ -655,7 +720,7 @@ const stopCanvasLoop = () => {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
           video: {
-            facingMode: { ideal: 'environment' },
+            facingMode: { ideal: facingMode },
             width: { ideal: 1280 },
             height: { ideal: 720 },
           },
@@ -665,12 +730,6 @@ const stopCanvasLoop = () => {
         if (cancelled) {
           stream.getTracks().forEach((track) => track.stop());
           return;
-        }
-
-        streamRef.current = stream;
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          await videoRef.current.play().catch(() => {});
         }
 
         if (initialBoosterMode && typeof MediaRecorder !== 'undefined') {
@@ -900,6 +959,7 @@ const hasConfidence =
       setIsScanning(false);
     }
   };
+
   useEffect(() => {
     if (!visible || !boosterMode || !isRecording) return;
 
