@@ -1356,7 +1356,7 @@ const THIRTY_YEARS_CARDS: PokemonCardItem[] = OFFICIAL_30TH_ENTRIES.map((item, i
     setId: '30th-celebration-ptbr',
     albumSlot: slot,
     cardCode: displayCode,
-    cardNumber: isClassic ? displayCode : `${displayCode}/158`,
+    cardNumber: isClassic ? displayCode : `${displayCode}/128`,
     namePt: rawName,
     nameEn: rawName,
     imageUrl: createCardArtUri(
