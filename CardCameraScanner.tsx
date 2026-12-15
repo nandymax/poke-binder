@@ -37,13 +37,17 @@ function extractCardPrice(card: PokemonCardItem, language: Language): number {
     if (typeof classicPrice === 'number') {
       return classicPrice;
     }
-  }
-  if (language === 'pt' && card.setId === '30th-celebration-ptbr') {
-    const rawNum = (card.cardNumber || '').trim();
-    const codePart = (rawNum.split('/')[0] ?? '').replace(/[^0-9]/g, '').padStart(3, '0');
-    const officialBrl = OFFICIAL_30TH_BRL_BY_CODE[codePart];
-    if (typeof officialBrl === 'number' && Number.isFinite(officialBrl)) {
-      return Number(officialBrl.toFixed(2));
+
+    const cardNum = (card.cardNumber || '').trim();
+    const prefix = cardNum.split('/')[0]?.trim();
+    const as128Num = prefix ? `${prefix.padStart(3, '0')}/128` : '';
+
+    const fixedBrl =
+      FIXED_30TH_BRL_BY_NUMBER[cardNum] ??
+      (as128Num ? FIXED_30TH_BRL_BY_NUMBER[as128Num] : undefined);
+
+    if (typeof fixedBrl === 'number' && Number.isFinite(fixedBrl)) {
+      return Number(fixedBrl.toFixed(2));
     }
   }
 
@@ -57,20 +61,6 @@ function extractCardPrice(card: PokemonCardItem, language: Language): number {
       return Number(((card.priceUsd as number) * USD_TO_BRL_RATE).toFixed(2));
     }
     return Number((card.priceUsd as number).toFixed(2));
-  }
-
-  const cardNum = (card.cardNumber || '').trim();
-  const prefix = cardNum.split('/')[0]?.trim();
-  const as128Num = prefix ? `${prefix.padStart(3, '0')}/128` : '';
-
-  const fixedBrl =
-    language === 'pt'
-      ? FIXED_30TH_BRL_BY_NUMBER[cardNum] ??
-        (as128Num ? FIXED_30TH_BRL_BY_NUMBER[as128Num] : undefined)
-      : undefined;
-
-  if (typeof fixedBrl === 'number' && Number.isFinite(fixedBrl)) {
-    return Number(fixedBrl.toFixed(2));
   }
 
   return 0;
