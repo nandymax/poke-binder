@@ -726,18 +726,11 @@ export default function App() {
             onPress={() => setIsCameraScannerOpen(true)}
           >
             <Text style={styles.btnText}>
-              {language === 'pt' ? 'Escanear Imagem' : 'Scan Card'}
+              {language === 'pt' ? 'Gravar e Escanear' : 'Scan Card'}
             </Text>
           </TouchableOpacity>
 
-          <TouchableOpacity
-            style={[styles.btn, { backgroundColor: '#DC2626' }]}
-            onPress={() => setIsRecordModalOpen(true)}
-          >
-            <Text style={styles.btnText}>
-              ● {language === 'pt' ? 'Gravar Booster' : 'Record Booster'}
-            </Text>
-          </TouchableOpacity>
+         
         </View>
 
         <View style={styles.summary}>
