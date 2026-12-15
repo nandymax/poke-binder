@@ -1074,7 +1074,25 @@ const hasConfidence =
             </View>
           )}
             
-          
+          {Platform.OS === 'web' && (
+            <View style={styles.topControlsRow}>
+              <TouchableOpacity
+                style={styles.scopeToggle}
+                onPress={handleToggleCamera}
+                disabled={isScanning}
+              >
+                <Text style={styles.scopeText}>
+                  {language === 'pt'
+                    ? facingMode === 'environment'
+                      ? '🔄 Câmera Frontal'
+                      : '🔄 Câmera Traseira'
+                    : facingMode === 'environment'
+                      ? '🔄 Front Camera'
+                      : '🔄 Rear Camera'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          )}
 
           {boosterMode && (
             <View style={styles.boosterPanel}>
