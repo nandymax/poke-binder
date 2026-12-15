@@ -315,6 +315,30 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
 
   const boosterTotal = boosterItems.reduce((sum, item) => sum + item.price, 0);
 const lastBoosterCardIdRef = useRef<string | null>(null);
+
+const recordCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const recordRafRef = useRef<number | null>(null);
+  const boosterOverlayRef = useRef({
+    totalText: '',
+    currentText: '',
+    recentLines: [] as string[],
+  });
+
+  useEffect(() => {
+    const langPt = language === 'pt';
+    boosterOverlayRef.current = {
+      totalText: langPt
+        ? `TOTAL BOOSTER (${boosterItems.length}): ${formatMoney(boosterTotal, language)}`
+        : `BOOSTER TOTAL (${boosterItems.length}): ${formatMoney(boosterTotal, language)}`,
+      currentText: lastMatchedEntry
+        ? `${langPt ? lastMatchedEntry.card.namePt : lastMatchedEntry.card.nameEn} (${lastMatchedEntry.card.cardNumber}) - ${formatMoney(lastMatchedEntry.price, language)}`
+        : '—',
+      recentLines: boosterItems.slice(-4).map(
+        (item, index) =>
+          `${index + 1}. ${langPt ? item.card.namePt : item.card.nameEn} (${item.card.cardNumber}) • ${formatMoney(item.price, language)}`
+      ),
+    };
+  }, [boosterItems, boosterTotal, lastMatchedEntry, language]);
   const [isScanning, setIsScanning] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -333,11 +357,18 @@ const lastBoosterCardIdRef = useRef<string | null>(null);
     setTimeout(() => URL.revokeObjectURL(url), 5000);
     recordedChunksRef.current = [];
   };
+const stopCanvasLoop = () => {
+    if (recordRafRef.current !== null) {
+      cancelAnimationFrame(recordRafRef.current);
+      recordRafRef.current = null;
+    }
+  };
 
   const stopRecording = (shouldDownload = true) => {
     const recorder = mediaRecorderRef.current;
     mediaRecorderRef.current = null;
     setIsRecording(false);
+    stopCanvasLoop();
 
     if (!recorder) {
       if (!shouldDownload) recordedChunksRef.current = [];
@@ -366,7 +397,10 @@ const lastBoosterCardIdRef = useRef<string | null>(null);
   const startRecording = () => {
     if (Platform.OS !== 'web' || isRecording) return;
     const stream = streamRef.current;
-    if (!stream || typeof MediaRecorder === 'undefined') {
+    const video = videoRef.current;
+    const recCanvas = recordCanvasRef.current;
+
+    if (!stream || !video || !recCanvas || typeof MediaRecorder === 'undefined') {
       setErrorMsg(
         language === 'pt'
           ? 'Gravação de vídeo não suportada neste navegador.'
@@ -376,8 +410,51 @@ const lastBoosterCardIdRef = useRef<string | null>(null);
     }
 
     try {
+      recCanvas.width = video.videoWidth || 1280;
+      recCanvas.height = video.videoHeight || 720;
+      const ctx = recCanvas.getContext('2d');
+      if (!ctx) {
+        throw new Error('Canvas 2D indisponível');
+      }
+
+      stopCanvasLoop();
+
+      const renderOverlayFrame = () => {
+        if (video.readyState >= 2) {
+          ctx.drawImage(video, 0, 0, recCanvas.width, recCanvas.height);
+        }
+
+        const { totalText, currentText, recentLines } = boosterOverlayRef.current;
+        const panelHeight = 148;
+        const yBase = recCanvas.height - panelHeight;
+
+        ctx.fillStyle = 'rgba(17, 24, 39, 0.85)';
+        ctx.fillRect(16, yBase, recCanvas.width - 32, panelHeight - 12);
+
+        ctx.fillStyle = '#34D399';
+        ctx.font = 'bold 22px sans-serif';
+        ctx.fillText(totalText, 30, yBase + 32);
+
+        ctx.fillStyle = '#FDE047';
+        ctx.font = 'bold 19px sans-serif';
+        ctx.fillText(`Atual: ${currentText}`, 30, yBase + 60);
+
+        ctx.fillStyle = '#F3F4F6';
+        ctx.font = '16px sans-serif';
+        recentLines.forEach((line, idx) => {
+          ctx.fillText(line, 30, yBase + 86 + idx * 18);
+        });
+
+        recordRafRef.current = requestAnimationFrame(renderOverlayFrame);
+      };
+
+      renderOverlayFrame();
+
+      const mixedStream = recCanvas.captureStream(30);
+      stream.getAudioTracks().forEach((track) => mixedStream.addTrack(track));
+
       recordedChunksRef.current = [];
-      const recorder = new MediaRecorder(stream);
+      const recorder = new MediaRecorder(mixedStream);
 
       recorder.ondataavailable = (event) => {
         if (event.data && event.data.size > 0) {
@@ -390,6 +467,7 @@ const lastBoosterCardIdRef = useRef<string | null>(null);
       setIsRecording(true);
       setErrorMsg(null);
     } catch {
+      stopCanvasLoop();
       setErrorMsg(
         language === 'pt'
           ? 'Não foi possível iniciar a gravação do booster.'
@@ -659,26 +737,12 @@ ${candidateListText}
         ? candidates.find((c) => c.id === parsed.cardId) ??
           cards.find((c) => c.id === parsed.cardId)
         : undefined;
+const hasConfidence =
+        typeof parsed.confidence === 'number' && Number.isFinite(parsed.confidence);
+      const isConfidentEnough = !hasConfidence || (parsed.confidence ?? 0) >= 0.65;
 
-      if (parsed.matched && matchedCard) {
-        const fallbackPrice = extractCardPrice(matchedCard, language);
-        const aiBrl =
-          typeof parsed.approxPriceBrl === 'number' &&
-          Number.isFinite(parsed.approxPriceBrl) &&
-          parsed.approxPriceBrl > 0
-            ? parsed.approxPriceBrl
-            : undefined;
-        const aiUsd =
-          typeof parsed.approxPriceUsd === 'number' &&
-          Number.isFinite(parsed.approxPriceUsd) &&
-          parsed.approxPriceUsd > 0
-            ? parsed.approxPriceUsd
-            : undefined;
-
-        const unitPrice =
-          language === 'pt'
-            ? aiBrl ?? (aiUsd ? Number((aiUsd * 5.5).toFixed(2)) : fallbackPrice)
-            : aiUsd ?? (aiBrl ? Number((aiBrl / 5.5).toFixed(2)) : fallbackPrice);
+      if (parsed.matched && matchedCard && isConfidentEnough) {
+        const unitPrice = extractCardPrice(matchedCard, language);
 
         setStatusMsg(
           language === 'pt'
@@ -687,20 +751,23 @@ ${candidateListText}
         );
 
         if (boosterMode) {
+          if (lastBoosterCardIdRef.current === matchedCard.id) {
+            return;
+          }
+
           const newEntry: BoosterEntry = {
             uid: `${matchedCard.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
             card: matchedCard,
             price: unitPrice,
           };
           setLastMatchedEntry(newEntry);
-          
+
           setBoosterItems((prev) => [...prev, newEntry]);
           lastBoosterCardIdRef.current = matchedCard.id;
         } else {
           onCardMatched(matchedCard, dataUrl);
         }
-      }
-    } catch (err: any) {
+      }    } catch (err: any) {
       setErrorMsg(
         err?.message ||
           (language === 'pt'
@@ -813,6 +880,7 @@ ${candidateListText}
               )}
 
               <canvas ref={canvasRef} style={{ display: 'none' }} />
+              <canvas ref={recordCanvasRef} style={{ display: 'none' }} />
             </View>
           ) : (
             <View style={styles.cameraBox}>
@@ -823,6 +891,8 @@ ${candidateListText}
               </Text>
             </View>
           )}
+            
+          
 
           {boosterMode && (
             <View style={styles.boosterPanel}>
