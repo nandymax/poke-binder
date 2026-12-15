@@ -182,7 +182,7 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
   );
 
   const boosterTotal = boosterItems.reduce((sum, item) => sum + item.price, 0);
-
+const lastBoosterCardIdRef = useRef<string | null>(null);
   const [isScanning, setIsScanning] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -293,6 +293,7 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
       setBoosterItems([]);
       setLastMatchedEntry(null);
       setBoosterMode(false);
+      lastBoosterCardIdRef.current = null;
       return;
     }
 
@@ -535,7 +536,9 @@ ${candidateListText}
             price: unitPrice,
           };
           setLastMatchedEntry(newEntry);
+          
           setBoosterItems((prev) => [...prev, newEntry]);
+          lastBoosterCardIdRef.current = matchedCard.id;
         } else {
           onCardMatched(matchedCard, dataUrl);
         }
@@ -551,6 +554,17 @@ ${candidateListText}
       setIsScanning(false);
     }
   };
+  useEffect(() => {
+    if (!visible || !boosterMode || !isRecording) return;
+
+    const timer = setInterval(() => {
+      if (!isScanning) {
+        void handleScanCard();
+      }
+    }, 3500);
+
+    return () => clearInterval(timer);
+  }, [visible, boosterMode, isRecording, isScanning]);
 
   return (
     <Modal
