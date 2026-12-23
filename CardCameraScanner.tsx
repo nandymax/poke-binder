@@ -156,7 +156,6 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
   const boosterOverlayRef = useRef({
     totalText: '',
     currentText: '',
-    recentLines: [] as string[],
   });
 
   useEffect(() => {
@@ -166,12 +165,8 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
         ? `TOTAL BOOSTER (${boosterItems.length}): ${formatMoney(boosterTotal, language)}`
         : `BOOSTER TOTAL (${boosterItems.length}): ${formatMoney(boosterTotal, language)}`,
       currentText: lastMatchedEntry
-        ? `${langPt ? lastMatchedEntry.card.namePt : lastMatchedEntry.card.nameEn} (${lastMatchedEntry.card.cardNumber}) - ${formatMoney(lastMatchedEntry.price, language)}`
+        ? `${langPt ? lastMatchedEntry.card.namePt : lastMatchedEntry.card.nameEn} - ${formatMoney(lastMatchedEntry.price, language)}`
         : '—',
-      recentLines: boosterItems.slice(-4).map(
-        (item, index) =>
-          `${index + 1}. ${langPt ? item.card.namePt : item.card.nameEn} (${item.card.cardNumber}) • ${formatMoney(item.price, language)}`
-      ),
     };
   }, [boosterItems, boosterTotal, lastMatchedEntry, language]);
 
@@ -261,13 +256,13 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
           ctx.drawImage(video, 0, 0, recCanvas.width, recCanvas.height);
         }
 
-        const { totalText, currentText, recentLines } = boosterOverlayRef.current;
+        const { totalText, currentText } = boosterOverlayRef.current;
         const centerX = recCanvas.width / 2;
-        const topPadding = 18;
+        const topPadding = 12;
         const lineHeight = 26;
         const hasCurrent = Boolean(currentText && currentText !== '—');
-        const extraLines = (hasCurrent ? 1 : 0) + recentLines.length;
-        const boxHeight = topPadding + (1 + extraLines) * lineHeight + 14;
+        const boxHeight = topPadding + (hasCurrent ? 2 : 1) * lineHeight + 8;
+        const maxTextWidth = Math.max(1, recCanvas.width - 24);
 
         ctx.save();
         ctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
@@ -279,7 +274,7 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
 
         ctx.fillStyle = '#4ADE80';
         ctx.font = 'bold 22px sans-serif';
-        ctx.fillText(totalText, centerX, y);
+        ctx.fillText(totalText, centerX, y, maxTextWidth);
         y += lineHeight;
 
         if (hasCurrent) {
@@ -288,17 +283,10 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
           ctx.fillText(
             language === 'pt' ? `Atual: ${currentText}` : `Current: ${currentText}`,
             centerX,
-            y
+            y,
+            maxTextWidth
           );
-          y += lineHeight;
         }
-
-        ctx.fillStyle = '#FFFFFF';
-        ctx.font = '16px sans-serif';
-        recentLines.forEach((line) => {
-          ctx.fillText(line, centerX, y);
-          y += lineHeight;
-        });
         ctx.restore();
 
         recordRafRef.current = requestAnimationFrame(renderOverlayFrame);
@@ -742,22 +730,12 @@ Não invente IDs e não estime preços.
                       language === 'pt'
                         ? lastMatchedEntry.card.namePt
                         : lastMatchedEntry.card.nameEn
-                    } (${lastMatchedEntry.card.cardNumber}) - ${formatMoney(
+                    } - ${formatMoney(
                       lastMatchedEntry.price,
                       language
                     )}`}
                   </Text>
                 )}
-                {boosterItems.slice(-4).map((item, idx) => (
-                  <Text key={item.uid} style={styles.boosterTopItem}>
-                    {`${idx + 1}. ${
-                      language === 'pt' ? item.card.namePt : item.card.nameEn
-                    } (${item.card.cardNumber}) • ${formatMoney(
-                      item.price,
-                      language
-                    )}`}
-                  </Text>
-                ))}
               </View>
             )}
               {isRecording && (
@@ -830,7 +808,7 @@ Não invente IDs e não estime preços.
                 </View>
               </View>
 
-              {boosterItems.length > 0 && (
+              {!isRecording && boosterItems.length > 0 && (
                 <ScrollView style={styles.boosterList} nestedScrollEnabled>
                   {boosterItems.map((entry, idx) => (
                     <View key={entry.uid} style={styles.boosterItemRow}>
@@ -996,12 +974,6 @@ boosterTopCurrent: {
   color: '#FACC15',
   fontSize: 13,
   fontWeight: '700',
-  textAlign: 'center',
-  marginTop: 2,
-},
-boosterTopItem: {
-  color: '#FFFFFF',
-  fontSize: 12,
   textAlign: 'center',
   marginTop: 2,
 },
