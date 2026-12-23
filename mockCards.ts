@@ -1500,7 +1500,7 @@ const ASCENDED_HEROES_CARDS: PokemonCardItem[] = OFFICIAL_ASCENDED_HEROES_ENTRIE
       : '#FBBF24';
 
     const bgStart = isHyper
-      ? '#451A03'
+      ? '#451A02'
       : isSpecial
       ? '#312E81'
       : isRareArt
