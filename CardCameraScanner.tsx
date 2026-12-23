@@ -148,6 +148,7 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const pendingStartRef = useRef<symbol | null>(null);
   const recordedChunksRef = useRef<BlobPart[]>([]);
   const recordingStreamRef = useRef<MediaStream | null>(null);
   const recordingOptsRef = useRef<{ prefs: BoosterPreferences; startedAt: number; costCents: number | null; currency: Currency; id: string } | null>(null);
@@ -162,6 +163,9 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
   const [showSettings, setShowSettings] = useState(true);
   const [showHistory, setShowHistory] = useState(false);
   const [isFinalizing, setIsFinalizing] = useState(false);
+  const [isStarting, setIsStarting] = useState(false);
+  const [microphoneActive, setMicrophoneActive] = useState(false);
+  const [audioNotice, setAudioNotice] = useState<string | null>(null);
   const [storageNotice, setStorageNotice] = useState<string | null>(null);
   const currency: Currency = language === 'pt' ? 'BRL' : 'USD';
   const inputCostCents = parseCostCents(costInput, currency);
@@ -258,11 +262,14 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
     recordingStreamRef.current = null;
     recordedChunksRef.current = [];
     setIsRecording(false);
+    setMicrophoneActive(false);
     stopCanvasLoop();
     clearRareCelebration();
-    if (!recorder) return false;
-
-    const release = () => output?.getVideoTracks().forEach(track => track.stop());
+    const release = () => output?.getTracks().forEach(track => track.stop());
+    if (!recorder) {
+      release();
+      return false;
+    }
     if (shouldDownload) setIsFinalizing(true);
     recorder.onstop = () => {
       try {
@@ -291,8 +298,8 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
     }
   };
 
-  const startRecording = () => {
-    if (Platform.OS !== 'web' || isRecording || isFinalizing || mediaRecorderRef.current) return;
+  const startRecording = async () => {
+    if (Platform.OS !== 'web' || pendingStartRef.current || isRecording || isFinalizing || mediaRecorderRef.current) return;
     if (invalidCost) {
       setErrorMsg(tr('Informe um preço válido ou deixe o campo vazio.', 'Enter a valid price or leave it empty.'));
       return;
@@ -310,7 +317,43 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
       return;
     }
 
+    // Solicita o microfone somente após o usuário tocar em Gravar.
+    // A prévia da câmera permanece sem áudio para evitar retorno acústico.
+    const startToken = Symbol('booster-recording');
+    pendingStartRef.current = startToken;
+    setIsStarting(true);
+    setErrorMsg(null);
+    setAudioNotice(null);
+    setMicrophoneActive(false);
+    let microphone: MediaStream | null = null;
+    const releaseMicrophone = () => microphone?.getTracks().forEach(track => track.stop());
     try {
+      if (preferences.recordAudio) {
+        try {
+          microphone = await navigator.mediaDevices.getUserMedia({
+            video: false,
+            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          });
+        } catch {
+          if (pendingStartRef.current === startToken) {
+            setShowSettings(true);
+            setAudioNotice(tr('Não foi possível acessar o microfone. Autorize nas permissões do navegador ou desative o áudio nas configurações para gravar sem som.', 'Could not access the microphone. Allow microphone access in your browser or turn off audio in settings to record silently.'));
+          }
+          return;
+        }
+      }
+      // O modal pode ter sido fechado enquanto a permissão estava pendente.
+      if (pendingStartRef.current !== startToken || streamRef.current !== stream) {
+        releaseMicrophone();
+        return;
+      }
+      const audioTracks = microphone?.getAudioTracks().filter(track => track.readyState === 'live') ?? [];
+      if (preferences.recordAudio && audioTracks.length === 0) {
+        releaseMicrophone();
+        setShowSettings(true);
+        setAudioNotice(tr('Nenhum microfone disponível. Conecte um microfone ou desative o áudio e tente novamente.', 'No microphone is available. Connect one or turn off audio and try again.'));
+        return;
+      }
       const opts = { prefs: { ...preferences, watermark: preferences.watermark.trim() }, startedAt: Date.now(), costCents: inputCostCents, currency, id: `${Date.now()}-${Math.random().toString(36).slice(2)}` };
       const dimensions = videoDimensions(opts.prefs.format);
       recCanvas.width = dimensions.width;
@@ -351,8 +394,18 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
 
       renderOverlayFrame();
       const mixedStream = recCanvas.captureStream(30);
-      stream.getAudioTracks().forEach((track) => mixedStream.addTrack(track));
       recordingStreamRef.current = mixedStream;
+      // Apenas as faixas do microfone entram no vídeo com o canvas de preços.
+      audioTracks.forEach(track => {
+        mixedStream.addTrack(track);
+        track.addEventListener('ended', () => {
+          if (recordingStreamRef.current !== mixedStream) return;
+          if (!mixedStream.getAudioTracks().some(item => item.readyState === 'live')) {
+            setMicrophoneActive(false);
+            setAudioNotice(tr('O microfone foi desconectado. A gravação continua, mas o restante pode ficar sem áudio.', 'The microphone disconnected. Recording continues, but the remaining video may be silent.'));
+          }
+        });
+      });
       const chunks: BlobPart[] = [];
       recordedChunksRef.current = chunks;
       const recorder = new MediaRecorder(mixedStream);
@@ -363,20 +416,44 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
         }
       };
 
+      // Libera também o microfone se o navegador interromper o gravador.
+      recorder.addEventListener('stop', () => {
+        if (mediaRecorderRef.current !== recorder) return;
+        mediaRecorderRef.current = null;
+        recordingStreamRef.current = null;
+        recordedChunksRef.current = [];
+        recordingOptsRef.current = null;
+        mixedStream.getTracks().forEach(track => track.stop());
+        releaseMicrophone();
+        stopCanvasLoop();
+        clearRareCelebration();
+        setIsRecording(false);
+        setMicrophoneActive(false);
+        setErrorMsg(tr('A gravação foi interrompida pelo navegador. As cartas reconhecidas continuam no álbum.', 'The browser interrupted recording. Recognized cards remain in the binder.'));
+        try { downloadRecordedVideo(recorder, chunks); } catch { /* O vídeo parcial pode não estar disponível. */ }
+      });
       recorder.start(1000);
       mediaRecorderRef.current = recorder;
       setIsRecording(true);
+      setMicrophoneActive(audioTracks.length > 0);
       setErrorMsg(null);
     } catch {
+      releaseMicrophone();
       stopCanvasLoop();
-      recordingStreamRef.current?.getVideoTracks().forEach(track => track.stop());
+      recordingStreamRef.current?.getTracks().forEach(track => track.stop());
       recordingStreamRef.current = null;
       recordingOptsRef.current = null;
+      setMicrophoneActive(false);
       setErrorMsg(
         language === 'pt'
           ? 'Não foi possível iniciar a gravação do booster.'
           : 'Could not start booster recording.'
       );
+    } finally {
+      if (pendingStartRef.current === startToken) {
+        pendingStartRef.current = null;
+        setIsStarting(false);
+      }
     }
   };
 
@@ -402,6 +479,9 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
   };
 
   const stopCamera = () => {
+    pendingStartRef.current = null;
+    setIsStarting(false);
+    setAudioNotice(null);
     stopRecording(false);
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((track) => track.stop());
@@ -413,7 +493,7 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
   };
 
   const handleToggleCamera = async () => {
-    if (Platform.OS !== 'web' || isScanning) return;
+    if (Platform.OS !== 'web' || isScanning || pendingStartRef.current || mediaRecorderRef.current) return;
     const nextFacing: 'environment' | 'user' =
       facingMode === 'environment' ? 'user' : 'environment';
     setFacingMode(nextFacing);
@@ -509,7 +589,7 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
           videoRef.current.srcObject = stream;
           await videoRef.current.play().catch(() => {});
         }
-        if (!cancelled && initialBoosterMode) startRecording();
+        // A gravação (e o microfone) só começam com o botão Gravar.
       } catch {
         if (!cancelled) {
           setErrorMsg(
@@ -739,7 +819,7 @@ Não invente IDs e não estime preços.
           <View style={styles.topControlsRow}>
             <TouchableOpacity
               style={styles.scopeToggle}
-              disabled={isScanning || isRecording || isFinalizing}
+              disabled={isScanning || isRecording || isFinalizing || isStarting}
               onPress={() => setSearchAllSets((prev) => !prev)}
             >
               <Text style={styles.scopeText}>
@@ -758,9 +838,9 @@ Não invente IDs e não estime preços.
                 styles.boosterToggle,
                 boosterMode && styles.boosterToggleActive,
               ]}
-              disabled={isRecording || isScanning || isFinalizing}
+              disabled={isRecording || isScanning || isFinalizing || isStarting}
               onPress={() => {
-                if (isRecording || isScanning || isFinalizing) return;
+                if (isRecording || isScanning || isFinalizing || pendingStartRef.current) return;
                 const next = !boosterMode;
                 setBoosterMode(next);
               }}
@@ -777,7 +857,7 @@ Não invente IDs e não estime preços.
             </TouchableOpacity>
           </View>
 
-          {boosterMode && !isRecording && !isFinalizing && (
+          {boosterMode && !isRecording && !isFinalizing && !isStarting && (
             <View style={styles.creatorPanel}>
               <TouchableOpacity accessibilityRole="button" onPress={() => setShowSettings(value => !value)} style={styles.sectionToggle}>
                 <Text style={styles.sectionTitle}>{tr('Configurações da gravação', 'Recording settings')}</Text>
@@ -822,7 +902,14 @@ Não invente IDs e não estime preços.
                     maxLength={40}
                     style={styles.creatorInput}
                   />
-                  <TouchableOpacity accessibilityRole="switch" accessibilityState={{ checked: preferences.celebrateRare }} style={styles.switchRow} onPress={() => updatePreferences({ celebrateRare: !preferences.celebrateRare })}>
+                  <TouchableOpacity accessibilityRole="switch" accessibilityLabel={tr('Gravar áudio do microfone', 'Record microphone audio')} accessibilityState={{ checked: preferences.recordAudio }} aria-checked={preferences.recordAudio} style={styles.switchRow} onPress={() => { updatePreferences({ recordAudio: !preferences.recordAudio }); setAudioNotice(null); }}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.formatTitle}>{tr('🎙️ Gravar áudio do microfone', '🎙️ Record microphone audio')}</Text>
+                      <Text style={styles.fieldHint}>{tr('Inclui sua voz e reações no vídeo', 'Includes your voice and reactions in the video')}</Text>
+                    </View>
+                    <View style={[styles.switchTrack, preferences.recordAudio && styles.switchOn]}><View style={[styles.switchThumb, preferences.recordAudio && styles.switchThumbOn]} /></View>
+                  </TouchableOpacity>
+                  <TouchableOpacity accessibilityRole="switch" accessibilityLabel={tr('Animação de carta rara', 'Rare-card animation')} accessibilityState={{ checked: preferences.celebrateRare }} aria-checked={preferences.celebrateRare} style={styles.switchRow} onPress={() => updatePreferences({ celebrateRare: !preferences.celebrateRare })}>
                     <View style={{ flex: 1 }}>
                       <Text style={styles.formatTitle}>{tr('Animação de carta rara', 'Rare-card animation')}</Text>
                       <Text style={styles.fieldHint}>{tr('Brilho dourado por 2,6 segundos', 'Golden glow for 2.6 seconds')}</Text>
@@ -884,7 +971,7 @@ Não invente IDs e não estime preços.
               {isRecording && (
                 <View style={styles.recBadge} pointerEvents="none">
                   <View style={styles.recDot} />
-                  <Text style={styles.recText}>REC</Text>
+                  <Text style={styles.recText}>{microphoneActive ? 'REC • MIC' : tr('REC • SEM ÁUDIO', 'REC • NO AUDIO')}</Text>
                 </View>
               )}
 
@@ -906,7 +993,7 @@ Não invente IDs e não estime preços.
               <TouchableOpacity
                 style={styles.scopeToggle}
                 onPress={handleToggleCamera}
-                disabled={isScanning || isRecording || isFinalizing}
+                disabled={isScanning || isRecording || isFinalizing || isStarting}
               >
                 <Text style={styles.scopeText}>
                   {language === 'pt'
@@ -1060,6 +1147,8 @@ Não invente IDs e não estime preços.
           {storageNotice && !isRecording && <Text style={styles.errorText}>{storageNotice}</Text>}
           </ScrollView>
 
+          {isStarting && <Text style={styles.statusText}>{tr('Iniciando a gravação… Autorize o microfone se o navegador solicitar.', 'Starting recording… Allow microphone access if prompted.')}</Text>}
+          {audioNotice && <Text style={styles.errorText}>{audioNotice}</Text>}
           <View style={styles.actions}>
             {!boosterMode && (
               <TouchableOpacity
@@ -1082,13 +1171,13 @@ Não invente IDs e não estime preços.
             {boosterMode && (
               <TouchableOpacity
                 style={isRecording ? styles.stopBtn : styles.recBtn}
-                disabled={isScanning || isFinalizing || (!isRecording && invalidCost)}
+                disabled={isScanning || isFinalizing || isStarting || (!isRecording && invalidCost)}
                 onPress={() =>
-                  isRecording ? handleFinishBooster() : startRecording()
+                  isRecording ? handleFinishBooster() : void startRecording()
                 }
               >
                 <Text style={styles.btnText}>
-                  {isFinalizing ? tr('Finalizando…', 'Finalizing…') : isRecording
+                  {isStarting ? tr('Iniciando…', 'Starting…') : isFinalizing ? tr('Finalizando…', 'Finalizing…') : isRecording
                     ? language === 'pt'
                       ? 'Finalizar & Baixar'
                       : 'Finish & Save'

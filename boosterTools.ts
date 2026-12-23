@@ -6,6 +6,7 @@ export interface BoosterPreferences {
   format: VideoFormat;
   watermark: string;
   celebrateRare: boolean;
+  recordAudio: boolean;
 }
 
 export interface BoosterCardValue {
@@ -31,6 +32,7 @@ export const DEFAULT_BOOSTER_PREFERENCES: BoosterPreferences = {
   format: 'horizontal',
   watermark: '',
   celebrateRare: true,
+  recordAudio: true,
 };
 
 export const RARE_CELEBRATION_MS = 2600;
@@ -133,6 +135,7 @@ export function loadBoosterPreferences(userId: string): BoosterPreferences {
     format: value?.format === 'vertical' ? 'vertical' : 'horizontal',
     watermark: typeof value?.watermark === 'string' ? value.watermark.slice(0, 40) : '',
     celebrateRare: value?.celebrateRare !== false,
+    recordAudio: value?.recordAudio !== false,
   };
 }
 export function saveBoosterPreferences(userId: string, prefs: BoosterPreferences): boolean {
