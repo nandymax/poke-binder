@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AuthScreen, AuthUser } from './AuthScreen';
 import {
   SafeAreaView,
@@ -23,16 +23,19 @@ import {
 import {
   applyDefaultReferenceImages,
   buildReferenceUrlByCodeMap,
+  loadReferenceUrlMap,
 } from './cardReferences';
-import { CARD_SETS, INITIAL_CARDS } from './mockCards';
+import { BRL_RATE, CARD_SETS, INITIAL_CARDS } from './mockCards';
 import { BinderGrid } from './BinderGrid';
 import { RecordBinderModal } from './RecordBinderModal';
 import { CardCameraScanner } from './CardCameraScanner';
-import { Currency, Language, PokemonCardItem, SurpriseCardDraft } from './types';
+import { CardSaveResult, Currency, Language, PokemonCardItem, SurpriseCardDraft } from './types';
 
 const SESSION_KEY = 'poke_binder_active_user_v1';
 const STORAGE_KEY_PREFIX = 'pokemon_30y_tracker_cards_v1';
-const DEFAULT_USD_TO_BRL = 5.8;
+const DEFAULT_USD_TO_BRL = BRL_RATE;
+const ACTIVE_CARD_IDS = new Set(INITIAL_CARDS.map((card) => card.id));
+const isActiveCard = (card: PokemonCardItem) => ACTIVE_CARD_IDS.has(card.id);
 const DEFAULT_REF_MAP = buildReferenceUrlByCodeMap();
 const CATALOG_WITH_REFS = applyDefaultReferenceImages(
   INITIAL_CARDS,
@@ -41,20 +44,13 @@ const CATALOG_WITH_REFS = applyDefaultReferenceImages(
 
 const getStorageKeyForUser = (userId: string) => `${STORAGE_KEY_PREFIX}_${userId}`;
 
-const writeLocalCache = (userId: string, list: PokemonCardItem[]) => {
-  if (
-    Platform.OS === 'web' &&
-    typeof window !== 'undefined' &&
-    window.localStorage
-  ) {
-    try {
-      window.localStorage.setItem(
-        getStorageKeyForUser(userId),
-        JSON.stringify(list)
-      );
-    } catch {
-      // Ignora erro de quota
-    }
+const writeLocalCache = (userId: string, list: PokemonCardItem[]): boolean => {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') return false;
+  try {
+    window.localStorage.setItem(getStorageKeyForUser(userId), JSON.stringify(list));
+    return true;
+  } catch {
+    return false;
   }
 };
 
@@ -79,7 +75,9 @@ const loadLocalCardsForUser = (userId: string): PokemonCardItem[] => {
             if (!localItem) return card;
             return {
               ...card,
-              ...localItem,
+              owned: localItem.owned,
+              quantity: localItem.quantity,
+              imageUrl: localItem.imageUrl || card.imageUrl,
               referenceImageUrl:
                 localItem.referenceImageUrl || card.referenceImageUrl,
             };
@@ -90,7 +88,7 @@ const loadLocalCardsForUser = (userId: string): PokemonCardItem[] => {
             ),
             DEFAULT_REF_MAP
           );
-          return [...mergedCatalog, ...customSurpriseCards];
+          return applyDefaultReferenceImages([...mergedCatalog, ...customSurpriseCards], DEFAULT_REF_MAP);
         }
       }
     } catch {
@@ -135,7 +133,7 @@ export default function App() {
     }
   });
 
-  const [cards, setCards] = useState<PokemonCardItem[]>(() => {
+  const [cards, setCardsState] = useState<PokemonCardItem[]>(() => {
     if (typeof window === 'undefined') return CATALOG_WITH_REFS;
     try {
       const raw = window.localStorage.getItem(SESSION_KEY);
@@ -149,6 +147,21 @@ export default function App() {
     return CATALOG_WITH_REFS;
   });
 
+  // O scanner chama callbacks assíncronos durante o vídeo. A referência
+  // síncrona impede que duas detecções salvem a partir de uma lista antiga.
+  const cardsRef = useRef(cards);
+  const setCards = (next: PokemonCardItem[] | ((previous: PokemonCardItem[]) => PokemonCardItem[])) => {
+    const list = typeof next === 'function' ? next(cardsRef.current) : next;
+    cardsRef.current = list;
+    setCardsState(list);
+  };
+  const changedSinceSyncRef = useRef(new Map<string, number>());
+  const revisionRef = useRef(0);
+  const syncIdRef = useRef(0);
+  const currentUserIdRef = useRef(currentUser?.id);
+  const referenceMapRef = useRef(DEFAULT_REF_MAP);
+  const cloudQueueRef = useRef(new Map<string, Promise<void>>());
+
   const [selectedSetId, setSelectedSetId] = useState<string>(CARD_SETS[0].id);
   const [isSetPickerOpen, setIsSetPickerOpen] = useState<boolean>(false);
   const [isRecordModalOpen, setIsRecordModalOpen] = useState<boolean>(false);
@@ -160,15 +173,20 @@ export default function App() {
   const [page, setPage] = useState<number>(0);
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [cloudNotice, setCloudNotice] = useState<string | null>(null);
+  const [isSyncing, setIsSyncing] = useState(true);
 
   const usdToBrlRate = DEFAULT_USD_TO_BRL;
 
   const syncCardsFromCloud = async (userId: string) => {
-    const localCards = loadLocalCardsForUser(userId);
+    const syncId = ++syncIdRef.current;
+    setIsSyncing(true);
+    const revisionAtStart = revisionRef.current;
+    const localCards = applyDefaultReferenceImages(loadLocalCardsForUser(userId), referenceMapRef.current);
     setCards(localCards);
 
     try {
       const rows = await fetchUserBinderCards(userId);
+      if (syncId !== syncIdRef.current || currentUserIdRef.current !== userId) return;
       if (!rows || rows.length === 0) {
         return;
       }
@@ -185,7 +203,9 @@ export default function App() {
         if (!cloudRow) {
           return {
             ...baseCard,
-            ...(localItem ?? {}),
+            owned: localItem?.owned ?? baseCard.owned,
+            quantity: localItem?.quantity ?? baseCard.quantity,
+            imageUrl: localItem?.imageUrl || baseCard.imageUrl,
             referenceImageUrl: fallbackReference,
           };
         }
@@ -231,15 +251,21 @@ export default function App() {
           };
         });
 
-      const finalCards = applyDefaultReferenceImages(
-        [...mergedCatalog, ...surpriseList],
-        DEFAULT_REF_MAP
-      );
+      const merged = new Map([...mergedCatalog, ...surpriseList].map((card) => [card.id, card]));
+      for (const card of cardsRef.current) {
+        if (!merged.has(card.id) ||
+            (changedSinceSyncRef.current.get(card.id) ?? 0) > revisionAtStart) {
+          merged.set(card.id, card);
+        }
+      }
+      const finalCards = applyDefaultReferenceImages([...merged.values()], referenceMapRef.current);
       setCards(finalCards);
       writeLocalCache(userId, finalCards);
       setCloudNotice(null);
     } catch (err: any) {
-      setCloudNotice(err?.message || 'Falha ao sincronizar com o Supabase.');
+      if (syncId === syncIdRef.current) setCloudNotice(err?.message || 'Falha ao sincronizar com o Supabase.');
+    } finally {
+      if (syncId === syncIdRef.current) setIsSyncing(false);
     }
   };
 
@@ -260,14 +286,17 @@ export default function App() {
             email: sessionUser.email || '',
             provider: 'local',
           };
+          currentUserIdRef.current = mapped.id;
           setCurrentUser(mapped);
           if (typeof window !== 'undefined') {
             window.localStorage.setItem(SESSION_KEY, JSON.stringify(mapped));
           }
           await syncCardsFromCloud(mapped.id);
+        } else if (active) {
+          setIsSyncing(false);
         }
       } catch {
-        // Mantém estado local se houver falha de rede
+        if (active) setIsSyncing(false);
       }
     };
 
@@ -277,6 +306,9 @@ export default function App() {
       (_event, session) => {
         if (!active) return;
         if (!session?.user) {
+          currentUserIdRef.current = undefined;
+          syncIdRef.current += 1;
+          changedSinceSyncRef.current.clear();
           setCurrentUser(null);
           setCards(CATALOG_WITH_REFS);
           if (typeof window !== 'undefined') {
@@ -292,33 +324,56 @@ export default function App() {
     };
   }, []);
 
-  const persistCardChange = (
+  useEffect(() => {
+    if (!currentUser?.id) return;
+    let cancelled = false;
+    const userId = currentUser.id;
+    void loadReferenceUrlMap().then((map) => {
+      if (cancelled || currentUserIdRef.current !== userId) return;
+      if (map.size === 0) return; // LIST may be hidden by bucket policy; preserve fallback.
+      referenceMapRef.current = map;
+      setCards((previous) => applyDefaultReferenceImages(previous, map));
+    }).catch(() => {
+      // A raiz pública pode permitir leitura de arquivos sem permitir LIST.
+      // Mantém as URLs conhecidas para o reconhecimento continuar funcionando.
+    });
+    return () => { cancelled = true; };
+  }, [currentUser?.id, isCameraScannerOpen]);
+
+  const persistCardChange = async (
     updatedCard: PokemonCardItem,
     nextFullList: PokemonCardItem[]
-  ) => {
-    if (!currentUser) return;
-    writeLocalCache(currentUser.id, nextFullList);
-
-    if (
-      updatedCard.quantity <= 0 &&
-      !updatedCard.owned &&
-      !updatedCard.referenceImageUrl
-    ) {
-      void deleteCardFromCloud({
-        userId: currentUser.id,
-        cardId: updatedCard.id,
-      }).catch((err: any) => {
-        setCloudNotice(err?.message || 'Erro ao remover carta no Supabase.');
-      });
-      return;
+  ): Promise<CardSaveResult> => {
+    const userId = currentUserIdRef.current;
+    if (!userId) {
+      const error = 'Sessão não autenticada. Entre novamente para salvar a carta.';
+      setCloudNotice(error);
+      return { local: false, cloud: false, error };
     }
-
-    void upsertCardInCloud({
-      userId: currentUser.id,
-      card: updatedCard,
-    }).catch((err: any) => {
-      setCloudNotice(err?.message || 'Erro ao salvar carta no Supabase.');
+    changedSinceSyncRef.current.set(updatedCard.id, ++revisionRef.current);
+    const local = writeLocalCache(userId, nextFullList);
+    // Evita que duas cópias da mesma carta gravem a quantidade fora de ordem.
+    const queueKey = `${userId}:${updatedCard.id}`;
+    const previous = cloudQueueRef.current.get(queueKey) ?? Promise.resolve();
+    const pending = previous.catch(() => {}).then(async () => {
+      if (updatedCard.quantity <= 0 && !updatedCard.owned && !updatedCard.referenceImageUrl) {
+        await deleteCardFromCloud({ userId, cardId: updatedCard.id });
+      } else {
+        await upsertCardInCloud({ userId, card: updatedCard });
+      }
     });
+    cloudQueueRef.current.set(queueKey, pending);
+    try {
+      await pending;
+      return { local, cloud: true };
+    } catch (err: any) {
+      const details = err?.message || 'Erro ao salvar carta no Supabase.';
+      const error = local ? `Salva no dispositivo, mas não no Supabase: ${details}` : `Não foi possível persistir a carta: ${details}`;
+      if (currentUserIdRef.current === userId) setCloudNotice(error);
+      return { local, cloud: false, error };
+    } finally {
+      if (cloudQueueRef.current.get(queueKey) === pending) cloudQueueRef.current.delete(queueKey);
+    }
   };
 
   const currentSet = useMemo(
@@ -331,9 +386,11 @@ export default function App() {
     [currentSet.id]
   );
 
+  const activeCards = useMemo(() => cards.filter(isActiveCard), [cards]);
+
   const baseSetCards = useMemo(
-    () => cards.filter((c) => c.setId === currentSet.id),
-    [cards, currentSet.id]
+    () => activeCards.filter((c) => c.setId === currentSet.id),
+    [activeCards, currentSet.id]
   );
 
   const filteredSetCards = useMemo(() => {
@@ -402,7 +459,7 @@ export default function App() {
 
   const handleToggleOwned = (id: string) => {
     let changed: PokemonCardItem | null = null;
-    const nextList = cards.map((item) => {
+    const nextList = cardsRef.current.map((item) => {
       if (item.id !== id) return item;
       const nextOwned = !item.owned;
       changed = {
@@ -421,7 +478,7 @@ export default function App() {
 
   const handleChangeQuantity = (id: string, delta: number) => {
     let changed: PokemonCardItem | null = null;
-    const nextList = cards.map((item) => {
+    const nextList = cardsRef.current.map((item) => {
       if (item.id !== id) return item;
       const nextQty = Math.max(0, item.quantity + delta);
       changed = {
@@ -440,7 +497,7 @@ export default function App() {
 
   const handleUploadCardImage = (id: string, newUri: string) => {
     let changed: PokemonCardItem | null = null;
-    const nextList = cards.map((item) => {
+    const nextList = cardsRef.current.map((item) => {
       if (item.id !== id) return item;
       changed = {
         ...item,
@@ -462,7 +519,7 @@ export default function App() {
 
   const handleSaveReferenceForCard = (card: PokemonCardItem, dataUrl: string) => {
     if (!currentUser) {
-      const nextList = cards.map((item) =>
+      const nextList = cardsRef.current.map((item) =>
         item.id === card.id ? { ...item, referenceImageUrl: dataUrl } : item
       );
       setCards(nextList);
@@ -528,36 +585,42 @@ export default function App() {
     input.click();
   };
 
-  const handleSaveRecordedCard = (cardId: string, capturedImageUri?: string) => {
-    let changed: PokemonCardItem | null = null;
-    const nextList = cards.map((item) => {
-      if (item.id !== cardId) return item;
-      changed = {
-        ...item,
-        owned: true,
-        quantity: Math.max(1, item.quantity + 1),
-        imageUrl: capturedImageUri ?? item.imageUrl,
-      };
-      return changed;
-    });
-
-    setCards(nextList);
-    if (changed) {
-      persistCardChange(changed, nextList);
+  const handleSaveRecordedCard = async (cardId: string, capturedImageUri?: string): Promise<CardSaveResult> => {
+    const current = cardsRef.current;
+    const card = current.find((item) => item.id === cardId && isActiveCard(item));
+    if (!card) {
+      const error = 'Carta não encontrada na coleção ativa.';
+      setCloudNotice(error);
+      return { local: false, cloud: false, error };
     }
+    const changed: PokemonCardItem = {
+      ...card,
+      owned: true,
+      quantity: Math.max(1, card.quantity + 1),
+      imageUrl: capturedImageUri || card.imageUrl,
+    };
+    const nextList = current.map((item) => item.id === cardId ? changed : item);
+    setCards(nextList);
+    return persistCardChange(changed, nextList);
   };
 
-  const handleCameraCardMatched = (
+  const handleCameraCardMatched = async (
     matchedCard: PokemonCardItem,
-    capturedDataUrl: string
-  ) => {
-    handleSaveRecordedCard(matchedCard.id, capturedDataUrl);
-    if (matchedCard.setId !== selectedSetId) {
-      setSelectedSetId(matchedCard.setId);
+    capturedDataUrl: string,
+    keepScannerOpen = false
+  ): Promise<CardSaveResult> => {
+    const saving = handleSaveRecordedCard(matchedCard.id, capturedDataUrl);
+    setSelectedSetId(matchedCard.setId);
+    setSearchQuery('');
+    const inSet = cardsRef.current.filter((item) => item.setId === matchedCard.setId && isActiveCard(item))
+      .sort((a, b) => a.albumSlot - b.albumSlot);
+    const index = inSet.findIndex((item) => item.id === matchedCard.id);
+    setPage(index >= 0 ? Math.floor(index / 9) : 0);
+    if (!keepScannerOpen) {
+      setSelectedCardId(matchedCard.id);
+      setIsCameraScannerOpen(false);
     }
-    setPage(0);
-    setSelectedCardId(matchedCard.id);
-    setIsCameraScannerOpen(false);
+    return saving;
   };
 
   const handleAddSurpriseCard = (draft: SurpriseCardDraft) => {
@@ -583,7 +646,7 @@ export default function App() {
       referenceImageUrl: draft.imageUrl ?? '',
     };
 
-    const nextList = [...cards, newSurpriseCard];
+    const nextList = [...cardsRef.current, newSurpriseCard];
     setCards(nextList);
     persistCardChange(newSurpriseCard, nextList);
   };
@@ -614,6 +677,8 @@ export default function App() {
   };
 
   const handleAuthenticated = (user: AuthUser) => {
+    currentUserIdRef.current = user.id;
+    changedSinceSyncRef.current.clear();
     setCurrentUser(user);
     setPage(0);
     if (typeof window !== 'undefined') {
@@ -624,6 +689,9 @@ export default function App() {
 
   const handleLogout = async () => {
     await supabase.auth.signOut().catch(() => {});
+    currentUserIdRef.current = undefined;
+    syncIdRef.current += 1;
+    changedSinceSyncRef.current.clear();
     setCurrentUser(null);
     setCards(CATALOG_WITH_REFS);
     if (typeof window !== 'undefined') {
@@ -723,10 +791,11 @@ export default function App() {
 
           <TouchableOpacity
             style={[styles.btn, { backgroundColor: '#059669' }]}
+            disabled={isSyncing}
             onPress={() => setIsCameraScannerOpen(true)}
           >
             <Text style={styles.btnText}>
-              {language === 'pt' ? 'Gravar e Escanear' : 'Scan Card'}
+              {isSyncing ? (language === 'pt' ? 'Sincronizando álbum...' : 'Syncing binder...') : (language === 'pt' ? 'Gravar e Escanear' : 'Scan Card')}
             </Text>
           </TouchableOpacity>
 
@@ -794,7 +863,8 @@ export default function App() {
 
       <CardCameraScanner
         visible={isCameraScannerOpen}
-        cards={cards}
+        cards={activeCards}
+        usdToBrlRate={usdToBrlRate}
         activeSetId={currentSet?.id ?? selectedSetId}
         language={language}
         onClose={() => setIsCameraScannerOpen(false)}
@@ -803,7 +873,7 @@ export default function App() {
 
       <RecordBinderModal
         visible={isRecordModalOpen}
-        cards={cards}
+        cards={activeCards}
         currentSetId={currentSet?.id ?? selectedSetId}
         language={language}
         currency={currency}

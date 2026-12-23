@@ -6,6 +6,7 @@ export const CARD_SETS: CardSet[] = [
     namePt: 'Celebração de 30 Anos',
     nameEn: '30th Celebration Set',
   },
+  /* Coleções pausadas — remova este comentário para reativar.
   {
     id: 'scarlet-violet-151',
     namePt: 'Escarlate e Violeta — 151',
@@ -41,10 +42,11 @@ export const CARD_SETS: CardSet[] = [
     namePt: 'Megaevolução — Caos Ascendente',
     nameEn: 'Mega Evolution — Ascendant Chaos',
   },
+  */
 ];
 
 // Taxa base usada no App.tsx para converter os preços do mercado brasileiro em USD base
-const BRL_RATE = 5.8;
+export const BRL_RATE = 5.8;
 const brl = (reais: number): number => Number((reais / BRL_RATE).toFixed(4));
 
 const createCardArtUri = (
@@ -1348,15 +1350,16 @@ const OFFICIAL_ASCENDING_CHAOS_ENTRIES: OfficialEntry[] = [
 const THIRTY_YEARS_CARDS: PokemonCardItem[] = OFFICIAL_30TH_ENTRIES.map((item, idx) => {
   const slot = idx + 1;
   const rawName = String(item.namePt);
-  const displayCode = item.code.replace(/B$|C$/, '');
+  const displayCode = item.code;
   const isClassic = item.code.startsWith('C ');
+  const isEnergy = item.namePt === 'Energia Básica';
 
   return {
     id: `30y-${slot}-${item.code.replace(/\s+/g, '-')}`,
     setId: '30th-celebration-ptbr',
     albumSlot: slot,
     cardCode: displayCode,
-    cardNumber: isClassic ? displayCode : `${displayCode}/128`,
+    cardNumber: isClassic ? displayCode : isEnergy ? `${displayCode} (Energia)` : `${displayCode}/128`,
     namePt: rawName,
     nameEn: rawName,
     imageUrl: createCardArtUri(
@@ -1706,6 +1709,7 @@ const ASCENDING_CHAOS_CARDS: PokemonCardItem[] = OFFICIAL_ASCENDING_CHAOS_ENTRIE
 
 export const INITIAL_CARDS: PokemonCardItem[] = [
   ...THIRTY_YEARS_CARDS,
+  /* Coleções pausadas — reative junto com CARD_SETS.
   ...SET_151_CARDS,
   ...PITCH_BLACK_CARDS,
   ...PERFECT_ORDER_CARDS,
@@ -1713,4 +1717,5 @@ export const INITIAL_CARDS: PokemonCardItem[] = [
   ...PHANTASMAL_FLAMES_CARDS,
   ...MEGA_EVOLUTION_CARDS,
   ...ASCENDING_CHAOS_CARDS,
+  */
 ];

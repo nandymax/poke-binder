@@ -9,7 +9,7 @@ import {
   View,
 } from 'react-native';
 import { GoogleGenAI, Type } from '@google/genai';
-import { Language, PokemonCardItem } from './types';
+import { Currency, Language, PokemonCardItem, CardSaveResult } from './types';
 
 export interface CameraMatchResult {
   matched: boolean;
@@ -31,115 +31,11 @@ interface BoosterEntry {
   price: number;
 }
 
-function extractCardPrice(card: PokemonCardItem, language: Language): number {
- if (language === 'pt') {
-    const classicPrice = getClassicCardPriceBrl(card);
-    if (typeof classicPrice === 'number') {
-      return classicPrice;
-    }
-
-    const cardNum = (card.cardNumber || '').trim();
-    const prefix = cardNum.split('/')[0]?.trim();
-    const as128Num = prefix ? `${prefix.padStart(3, '0')}/128` : '';
-
-    const fixedBrl =
-      FIXED_30TH_BRL_BY_NUMBER[cardNum] ??
-      (as128Num ? FIXED_30TH_BRL_BY_NUMBER[as128Num] : undefined);
-
-    if (typeof fixedBrl === 'number' && Number.isFinite(fixedBrl)) {
-      return Number(fixedBrl.toFixed(2));
-    }
-  }
-
-  const hasRegisteredUsd =
-    typeof card.priceUsd === 'number' &&
-    Number.isFinite(card.priceUsd) &&
-    card.priceUsd > 0;
-
-  if (hasRegisteredUsd) {
-    if (language === 'pt') {
-      return Number(((card.priceUsd as number) * USD_TO_BRL_RATE).toFixed(2));
-    }
-    return Number((card.priceUsd as number).toFixed(2));
-  }
-
-  return 0;
-}
-const CLASSIC_30TH_BRL_BY_KEY: Record<string, number> = {
-  // Preencha com os valores fixos em R$ desejados para cada carta da Coleção Clássica (C)
-  '58C': 0,
-  '4C': 0,
-  '18C': 0,
-  '69C': 0,
-  '25C': 0,
-  '106C:CELEBI': 0,
-  '149C': 0,
-  '5C': 0,
-  '19C': 0,
-  '108C': 0,
-  '11C:METAGROSS': 0,
-  '106C:PALKIA': 0,
-  '43C': 0,
-  '47C': 0,
-  '94C': 0,
-  '99C': 0,
-  '100C': 0,
-  '101C': 0,
-  '85C': 0,
-  '11C:GENESECT': 0,
-  '106C:GARDEVOIR': 0,
-  '41C': 0,
-  '89C': 0,
-  '57C': 0,
-  '33C': 0,
-  '138C': 0,
-  '50C': 0,
-  '114C': 0,
-  '123C': 0,
-  '203C': 0,
-};
-
-function normalizeClassicKey(card: PokemonCardItem): string[] {
-  const rawNum = (card.cardNumber || '').trim().toUpperCase();
-  const numPart =
-    (rawNum.split('/')[0] ?? rawNum).replace(/[^0-9]/g, '').replace(/^0+/, '') || '0';
-  const nameUpper = `${card.namePt || ''} ${card.nameEn || ''}`.toUpperCase();
-  const isClassic =
-    rawNum.includes('C') ||
-    nameUpper.includes('CLÁSSICA') ||
-    nameUpper.includes('CLASSIC');
-
-  if (!isClassic) return [];
-
-  const keys: string[] = [];
-  if (numPart === '106') {
-    if (nameUpper.includes('CELEBI')) keys.push('106C:CELEBI');
-    if (nameUpper.includes('PALKIA')) keys.push('106C:PALKIA');
-    if (nameUpper.includes('GARDEVOIR')) keys.push('106C:GARDEVOIR');
-  }
-  if (numPart === '11') {
-    if (nameUpper.includes('METAGROSS')) keys.push('11C:METAGROSS');
-    if (nameUpper.includes('GENESECT')) keys.push('11C:GENESECT');
-  }
-  keys.push(`${numPart}C`);
-  return keys;
-}
-
-function getClassicCardPriceBrl(card: PokemonCardItem): number | undefined {
-  const classicKeys = normalizeClassicKey(card);
-  for (const key of classicKeys) {
-    const classicVal = CLASSIC_30TH_BRL_BY_KEY[key];
-    if (typeof classicVal === 'number' && Number.isFinite(classicVal) && classicVal > 0) {
-      return Number(classicVal.toFixed(2));
-    }
-  }
-  return undefined;
-}
 function formatMoney(amount: number, language: Language): string {
-  if (language === 'pt') {
-    return `R$ ${amount.toFixed(2).replace('.', ',')}`;
-  }
-  return `$ ${amount.toFixed(2)}`;
+  const currency: Currency = language === 'pt' ? 'BRL' : 'USD';
+  return new Intl.NumberFormat(language === 'pt' ? 'pt-BR' : 'en-US', {
+    style: 'currency', currency,
+  }).format(amount);
 }
 
 interface CardCameraScannerProps {
@@ -147,203 +43,14 @@ interface CardCameraScannerProps {
   cards: PokemonCardItem[];
   activeSetId: string;
   language: Language;
+  usdToBrlRate: number;
   initialBoosterMode?: boolean;
   onClose: () => void;
-  onCardMatched: (card: PokemonCardItem, capturedDataUrl: string) => void;
+  onCardMatched: (card: PokemonCardItem, capturedDataUrl: string, keepScannerOpen?: boolean) => Promise<CardSaveResult>;
 }
 
 const MAX_REFERENCE_IMAGES_PER_SCAN = 12;
 const MAX_CAPTURE_WIDTH = 900;
-
-const USD_TO_BRL_RATE = 5.77; // Cotação de referência (15/12/2026)
-// Mapa direto a partir do OFFICIAL_30TH_ENTRIES (valores exatos em R$)
-const OFFICIAL_30TH_BRL_BY_CODE: Record<string, number> = {
-  '001': 0.50, '002': 1.00, '003': 0.40, '004': 0.40, '005': 0.60,
-  '006': 0.40, '007': 0.75, '008': 1.00, '009': 0.80, '010': 1.50,
-  '011': 2.00, '012': 2.00, '013': 1.50, '014': 2.00, '015': 8.50,
-  '016': 0.60, '017': 1.50, '018': 2.00, '019': 2.00, '020': 2.00,
-  '021': 12.00, '022': 0.50,
-  '023': 1.50, '024': 1.50, '025': 1.50, '026': 1.50, '027': 1.50,
-  '028': 1.50, '029': 1.50, '030': 1.50, '031': 1.50, '032': 1.50,
-  '033': 1.50, '034': 1.50, '035': 1.50, '036': 1.50, '037': 1.50,
-  '038': 1.50, '039': 1.50, '040': 1.50, '041': 1.50, '042': 1.50,
-  '043': 1.50, '044': 1.50, '045': 1.50, '046': 1.50, '047': 1.50,
-  '048': 1.50, '049': 1.50, '050': 1.50, '051': 1.50, '052': 1.50,
-  '053': 14.00, '054': 15.00, '055': 2.00, '056': 2.00, '057': 1.50,
-  '058': 0.40, '059': 1.00, '060': 1.20, '061': 0.80, '062': 2.00,
-  '063': 2.00, '064': 12.00, '065': 2.00, '066': 14.00, '067': 0.60,
-  '068': 1.00, '069': 1.80, '070': 11.00, '071': 11.50, '072': 0.70,
-  '073': 0.50, '074': 1.20, '075': 1.20, '076': 1.80, '077': 0.50,
-  '078': 0.60, '079': 0.80, '080': 2.00, '081': 0.70, '082': 2.00,
-  '083': 1.80, '084': 0.60, '085': 1.00, '086': 2.00, '087': 0.35,
-  '088': 0.50, '089': 0.80, '090': 13.50, '091': 2.00, '092': 15.00,
-  '093': 0.40, '094': 0.40, '095': 0.60, '096': 1.20, '097': 0.40,
-  '098': 0.60, '099': 1.50, '100': 1.80, '101': 0.70, '102': 9.50,
-  '103': 2.00, '104': 0.50, '105': 2.00, '106': 1.80, '107': 1.80,
-  '108': 1.50, '109': 10.00, '110': 0.40, '111': 0.60, '112': 1.20,
-  '113': 0.80, '114': 0.90, '115': 1.50, '116': 1.50, '117': 1.50,
-  '118': 1.50, '119': 1.80, '120': 0.50, '121': 2.00, '122': 0.80,
-  '123': 1.40, '124': 0.70, '125': 1.00, '126': 0.50, '127': 0.50,
-  '128': 0.90,
-  '129': 14.00, '130': 28.00, '131': 22.00, '132': 30.00, '133': 28.00,
-  '134': 12.00, '135': 15.00, '136': 14.00, '137': 16.00, '138': 15.00,
-  '139': 18.00, '140': 10.00, '141': 16.00, '142': 24.00, '143': 14.00,
-  '144': 19.00, '145': 20.00, '146': 22.00,
-  '147': 210.00, '148': 260.00, '149': 285.00, '150': 295.00,
-  '151': 265.00, '152': 275.00, '153': 250.00, '154': 270.00,
-  '155': 220.00, '156': 215.00, '157': 280.00, '158': 290.00,
-};
-const FIXED_30TH_BRL_BY_NUMBER: Record<string, number> = {
-  '001/128': 0.92,
-  '002/128': 0.81,
-  '003/128': 1.04,
-  '004/128': 0.69,
-  '005/128': 0.87,
-  '006/128': 0.63,
-  '007/128': 1.21,
-  '008/128': 0.87,
-  '009/128': 1.04,
-  '010/128': 1.04,
-  '011/128': 1.38,
-  '012/128': 1.5,
-  '013/128': 0.92,
-  '014/128': 1.21,
-  '015/128': 2.19,
-  '016/128': 1.5,
-  '017/128': 1.04,
-  '018/128': 1.33,
-  '019/128': 1.33,
-  '020/128': 1.15,
-  '021/128': 2.89,
-  '022/128': 1.1,
-  '023/128': 5.25,
-  '024/128': 4.15,
-  '025/128': 3.29,
-  '026/128': 4.27,
-  '027/128': 7.15,
-  '028/128': 3.87,
-  '029/128': 4.96,
-  '030/128': 3.98,
-  '031/128': 3.92,
-  '032/128': 6.17,
-  '033/128': 3.69,
-  '034/128': 5.42,
-  '035/128': 3.64,
-  '036/128': 6.17,
-  '037/128': 3.92,
-  '038/128': 3.64,
-  '039/128': 4.79,
-  '040/128': 12.69,
-  '041/128': 3.75,
-  '042/128': 5.25,
-  '043/128': 5.42,
-  '044/128': 4.39,
-  '045/128': 3.23,
-  '046/128': 3.92,
-  '047/128': 3.87,
-  '048/128': 5.94,
-  '049/128': 3.52,
-  '050/128': 4.33,
-  '051/128': 3.17,
-  '052/128': 3.64,
-  '053/128': 5.94,
-  '054/128': 6.06,
-  '055/128': 1.5,
-  '056/128': 1.04,
-  '057/128': 1.15,
-  '058/128': 1.15,
-  '059/128': 1.15,
-  '060/128': 1.15,
-  '061/128': 0.98,
-  '062/128': 0.75,
-  '063/128': 1.96,
-  '064/128': 5.25,
-  '065/128': 2.02,
-  '066/128': 13.16,
-  '067/128': 0.87,
-  '068/128': 1.1,
-  '069/128': 1.5,
-  '070/128': 5.83,
-  '071/128': 6.23,
-  '072/128': 1.56,
-  '073/128': 1.21,
-  '074/128': 1.38,
-  '075/128': 1.15,
-  '076/128': 1.15,
-  '077/128': 1.21,
-  '078/128': 1.04,
-  '079/128': 1.04,
-  '080/128': 1.33,
-  '081/128': 1.1,
-  '082/128': 1.21,
-  '083/128': 0.98,
-  '085/128': 0.98,
-  '086/128': 0.92,
-  '087/128': 0.98,
-  '088/128': 0.92,
-  '089/128': 0.92,
-  '090/128': 4.62,
-  '091/128': 1.33,
-  '092/128': 4.04,
-  '093/128': 1.1,
-  '094/128': 1.27,
-  '095/128': 1.15,
-  '096/128': 1.38,
-  '097/128': 1.04,
-  '098/128': 0.92,
-  '099/128': 1.15,
-  '100/128': 0.98,
-  '101/128': 1.04,
-  '102/128': 2.65,
-  '103/128': 0.87,
-  '104/128': 0.92,
-  '111/128': 0.87,
-  '113/128': 1.21,
-  '114/128': 1.27,
-  '115/128': 1.85,
-  '116/128': 1.15,
-  '117/128': 1.67,
-  '118/128': 1.56,
-  '119/128': 1.56,
-  '120/128': 1.44,
-  '121/128': 1.62,
-  '122/128': 0.98,
-  '123/128': 1.44,
-  '124/128': 1.1,
-  '125/128': 0.98,
-  '126/128': 1.21,
-  '127/128': 1.27,
-  '128/128': 1.15,
-  '129/128': 5.25,
-  '130/128': 12.23,
-  '131/128': 13.16,
-  '132/128': 11.25,
-  '133/128': 11.71,
-  '134/128': 6.64,
-  '135/128': 11.25,
-  '136/128': 7.33,
-  '138/128': 5.65,
-  '139/128': 12.52,
-  '141/128': 13.5,
-  '144/128': 20.6,
-  '145/128': 9.41,
-  '146/128': 28.97,
-  '147/128': 50.83,
-  '148/128': 83.55,
-  '149/128': 200.05,
-  '150/128': 222.09,
-  '151/128': 188.22,
-  '152/128': 383.19,
-  '153/128': 173.27,
-  '154/128': 286.13,
-  '155/128': 160.0,
-  '156/128': 59.89,
-  '157/128': 126.07,
-  '158/128': 181.29,
-  'R/RGB': 20447.44,
-  'B/RGB': 19362.74,
-  'G/RGB': 14482.41,
-};
 
 const getGeminiApiKey = (): string | undefined => {
   if (typeof process !== 'undefined' && process.env) {
@@ -418,6 +125,7 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
   cards,
   activeSetId,
   language,
+  usdToBrlRate,
   initialBoosterMode = false,
   onClose,
   onCardMatched,
@@ -431,39 +139,17 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
   const [boosterMode, setBoosterMode] = useState(initialBoosterMode);
   const [isRecording, setIsRecording] = useState(false);
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
-  const openCameraStream = async (
-    targetFacing: 'environment' | 'user' = facingMode
-  ) => {
-    setErrorMsg(null);
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((track) => track.stop());
-      streamRef.current = null;
-    }
-
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: {
-        facingMode: { ideal: targetFacing },
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
-      },
-      audio: false,
-    });
-
-    streamRef.current = stream;
-    if (videoRef.current) {
-      videoRef.current.srcObject = stream;
-      await videoRef.current.play().catch(() => {});
-    }
-    return stream;
-  };
-
-const [boosterItems, setBoosterItems] = useState<BoosterEntry[]>([]);
+  const [boosterItems, setBoosterItems] = useState<BoosterEntry[]>([]);
   const [lastMatchedEntry, setLastMatchedEntry] = useState<BoosterEntry | null>(
     null
   );
 
   const boosterTotal = boosterItems.reduce((sum, item) => sum + item.price, 0);
   const lastBoosterCardIdRef = useRef<string | null>(null);
+  const scanningRef = useRef(false);
+  const scanSessionRef = useRef(0);
+  const onCardMatchedRef = useRef(onCardMatched);
+  useEffect(() => { onCardMatchedRef.current = onCardMatched; }, [onCardMatched]);
 
   const recordCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const recordRafRef = useRef<number | null>(null);
@@ -633,6 +319,9 @@ const [boosterItems, setBoosterItems] = useState<BoosterEntry[]>([]);
         }
       };
 
+      setBoosterItems([]);
+      setLastMatchedEntry(null);
+      lastBoosterCardIdRef.current = null;
       recorder.start(1000);
       mediaRecorderRef.current = recorder;
       setIsRecording(true);
@@ -703,6 +392,8 @@ const [boosterItems, setBoosterItems] = useState<BoosterEntry[]>([]);
   };
   useEffect(() => {
     if (!visible) {
+      scanSessionRef.current += 1;
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- encerra câmera e sessão quando o modal fecha
       stopCamera();
       setErrorMsg(null);
       setStatusMsg(null);
@@ -752,22 +443,12 @@ const [boosterItems, setBoosterItems] = useState<BoosterEntry[]>([]);
           return;
         }
 
-        if (initialBoosterMode && typeof MediaRecorder !== 'undefined') {
-          try {
-            recordedChunksRef.current = [];
-            const recorder = new MediaRecorder(stream);
-            recorder.ondataavailable = (event) => {
-              if (event.data && event.data.size > 0) {
-                recordedChunksRef.current.push(event.data);
-              }
-            };
-            recorder.start(1000);
-            mediaRecorderRef.current = recorder;
-            setIsRecording(true);
-          } catch {
-            // Se falhar ao iniciar automático, pode clicar em Gravar manualmente
-          }
+        streamRef.current = stream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          await videoRef.current.play().catch(() => {});
         }
+        if (!cancelled && initialBoosterMode) startRecording();
       } catch {
         if (!cancelled) {
           setErrorMsg(
@@ -783,12 +464,13 @@ const [boosterItems, setBoosterItems] = useState<BoosterEntry[]>([]);
 
     return () => {
       cancelled = true;
+      scanSessionRef.current += 1;
       stopCamera();
     };
   }, [visible, language, initialBoosterMode]);
 
   const handleScanCard = async () => {
-    if (Platform.OS !== 'web' || isScanning) return;
+    if (Platform.OS !== 'web' || scanningRef.current) return;
 
     const apiKey = getGeminiApiKey();
     if (!apiKey) {
@@ -811,6 +493,8 @@ const [boosterItems, setBoosterItems] = useState<BoosterEntry[]>([]);
       return;
     }
 
+    scanningRef.current = true;
+    const session = scanSessionRef.current;
     setIsScanning(true);
     setErrorMsg(null);
     setStatusMsg(
@@ -840,110 +524,70 @@ const [boosterItems, setBoosterItems] = useState<BoosterEntry[]>([]);
         ? cards
         : cards.filter((c) => c.setId === activeSetId);
 
-      // Prioriza cartas que possuem imagem de referência cadastrada
-      const withReference = candidates.filter((c) => Boolean(c.referenceImageUrl));
-      const withoutReference = candidates.filter((c) => !c.referenceImageUrl);
-      const orderedCandidates = [...withReference, ...withoutReference];
-
-      const refEntries: Array<{ card: PokemonCardItem; part: InlineImagePart }> = [];
-      for (const candidate of orderedCandidates) {
-        if (refEntries.length >= MAX_REFERENCE_IMAGES_PER_SCAN) break;
-        if (!candidate.referenceImageUrl) continue;
-
-        const part = await urlToInlinePart(candidate.referenceImageUrl);
-        if (part) {
-          refEntries.push({ card: candidate, part });
-        }
-      }
-
-      const candidateListText = orderedCandidates
-        .slice(0, 60)
-        .map(
-          (c) =>
-            `id="${c.id}" | set="${c.setId}" | num="${c.cardNumber}" | pt="${c.namePt}" | en="${c.nameEn}" | hasRef=${Boolean(
-              c.referenceImageUrl
-            )}`
-        )
-        .join('\n');
-
-      const referenceLegendText =
-        refEntries.length > 0
-          ? refEntries
-              .map(
-                (entry, idx) =>
-                  `Imagem #${idx + 2} (Referência) -> id="${entry.card.id}" | num="${entry.card.cardNumber}" | pt="${entry.card.namePt}" | en="${entry.card.nameEn}"`
-              )
-              .join('\n')
-          : 'Nenhuma imagem de referência foi anexada neste escopo.';
-
+      // Toda a coleção entra na primeira identificação. As referências visuais
+      // são selecionadas pela provável carta/variações, e não pelas primeiras posições do álbum.
       const ai = new GoogleGenAI({ apiKey });
-
-      const prompt = `
-Você é um especialista em identificação visual de cartas de Pokémon TCG (PT-BR e EN).
-- A Imagem #1 (primeira imagem enviada) é a FOTO CAPTURADA PELA CÂMERA.
-- As imagens seguintes são IMAGENS DE REFERÊNCIA cadastradas das cartas:
-${referenceLegendText}
-
-Para diferenciar cartas com o mesmo nome (ex.: versões repetidas, ex, IR, SIR, HR, clássicas ou futuristas):
-1. Compare diretamente a ilustração, borda, estilo de raridade e número no canto inferior da Imagem #1 com as imagens de referência.
-2. Se nenhuma imagem de referência bater, use a lista de candidatos abaixo apenas como apoio, mas só marque matched: true se houver correspondência visual segura.
-
-CANDIDATOS DO ESCOPO:
-${candidateListText}
-
-3. Quando matched for true, preencha também uma estimativa aproximada de mercado para a carta identificada:
-   - Se language for pt, priorize approxPriceBrl (em reais, ex.: 12.50), e se souber em dólar, preencha approxPriceUsd também.
-   - Se não tiver segurança no valor, deixe omitido ou 0 para usarmos o valor base do cadastro.
-      `.trim();
-
-      const response = await ai.models.generateContent({
-        model: 'gemini-3.5-flash-lite',
-        contents: [
-          {
-            inlineData: {
-              mimeType: 'image/jpeg',
-              data: cleanBase64,
+      type Match = { matched?: boolean; cardId?: string; confidence?: number; candidateIds?: string[]; reason?: string };
+      const capture: InlineImagePart = { inlineData: { mimeType: 'image/jpeg', data: cleanBase64 } };
+      const describe = (card: PokemonCardItem) =>
+        `id="${card.id}" | coleção="${card.setId}" | número="${card.cardNumber}" | nome="${card.namePt}" | inglês="${card.nameEn}"`;
+      const recognize = async (list: PokemonCardItem[], refs: { card: PokemonCardItem; part: InlineImagePart }[] = []): Promise<Match> => {
+        const legend = refs.map((entry, i) => `Imagem ${i + 2}: ${describe(entry.card)}`).join('\n');
+        const response = await ai.models.generateContent({
+          model: 'gemini-3.5-flash-lite',
+          contents: [capture, ...refs.map((entry) => entry.part), `
+Identifique a carta Pokémon TCG na primeira imagem (captura). Leia nome, número completo,
+tipo e arte. Confirme a versão exata, incluindo coleção Clássica, energias e cartas repetidas.
+${refs.length ? 'Compare visualmente com estas referências:\n' + legend : ''}
+Escolha exclusivamente entre os IDs deste cadastro:
+${list.map(describe).join('\n')}
+Retorne matched=true, cardId e confiança de 0 a 1 apenas se identificar a versão com segurança.
+Se houver dúvida, retorne matched=false e candidateIds com até 12 IDs plausíveis para comparação.
+Não invente IDs e não estime preços.
+          `.trim()],
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                matched: { type: Type.BOOLEAN },
+                cardId: { type: Type.STRING },
+                confidence: { type: Type.NUMBER },
+                candidateIds: { type: Type.ARRAY, items: { type: Type.STRING } },
+                reason: { type: Type.STRING },
+              },
+              required: ['matched', 'confidence'],
             },
           },
-          ...refEntries.map((entry) => entry.part),
-          prompt,
-        ],
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              matched: { type: Type.BOOLEAN },
-              cardId: { type: Type.STRING },
-              confidence: { type: Type.NUMBER },
-              approxPriceBrl: { type: Type.NUMBER },
-              approxPriceUsd: { type: Type.NUMBER },
-              reason: { type: Type.STRING },
-            },
-            required: ['matched'],
-          },
-        },
-      });
-      
-      const parsed = parseJsonSafe<{
-        matched?: boolean;
-        cardId?: string;
-        confidence?: number;
-        approxPriceBrl?: number;
-        approxPriceUsd?: number;
-        reason?: string;
-      }>(response.text, { matched: false });
+        });
+        return parseJsonSafe<Match>(response.text, { matched: false });
+      };
 
-      const matchedCard = parsed.cardId
-        ? candidates.find((c) => c.id === parsed.cardId) ??
-          cards.find((c) => c.id === parsed.cardId)
-        : undefined;
-const hasConfidence =
-        typeof parsed.confidence === 'number' && Number.isFinite(parsed.confidence);
-      const isConfidentEnough = !hasConfidence || (parsed.confidence ?? 0) >= 0.65;
+      let parsed = await recognize(candidates);
+      const firstCard = candidates.find((card) => card.id === parsed.cardId);
+      const proposedIds = new Set([parsed.cardId, ...(Array.isArray(parsed.candidateIds) ? parsed.candidateIds : [])]);
+      const focused = candidates.filter((card) => proposedIds.has(card.id));
+      if (firstCard) {
+        // Mesmo nome pode corresponder a várias ilustrações/numerações.
+        focused.unshift(firstCard);
+        focused.push(...candidates.filter((card) => card.namePt === firstCard.namePt));
+      }
+      const shortlist = [...new Map(focused.map((card) => [card.id, card])).values()].slice(0, MAX_REFERENCE_IMAGES_PER_SCAN);
+      const refs = (await Promise.all(shortlist.map(async (card) => {
+        const part = card.referenceImageUrl ? await urlToInlinePart(card.referenceImageUrl) : null;
+        return part ? { card, part } : null;
+      }))).filter((entry): entry is { card: PokemonCardItem; part: InlineImagePart } => entry !== null);
+      if (session !== scanSessionRef.current) return;
+      if (refs.length > 0 && (!parsed.matched || (parsed.confidence ?? 0) < 0.85 || shortlist.length > 1)) {
+        parsed = await recognize(shortlist, refs);
+        if (!shortlist.some((card) => card.id === parsed.cardId)) parsed = { matched: false };
+      }
+      const matchedCard = candidates.find((card) => card.id === parsed.cardId);
+      const isConfidentEnough = typeof parsed.confidence === 'number' && parsed.confidence >= 0.65;
 
+      if (session !== scanSessionRef.current) return;
       if (parsed.matched && matchedCard && isConfidentEnough) {
-        const unitPrice = extractCardPrice(matchedCard, language);
+        const unitPrice = matchedCard.priceUsd * (language === 'pt' ? usdToBrlRate : 1);
 
         setStatusMsg(
           language === 'pt'
@@ -953,6 +597,7 @@ const hasConfidence =
 
         if (boosterMode) {
           if (lastBoosterCardIdRef.current === matchedCard.id) {
+            setStatusMsg(language === 'pt' ? 'Já registrada. Mostre a próxima carta ou confirme outra cópia.' : 'Already recorded. Show the next card or confirm another copy.');
             return;
           }
 
@@ -965,10 +610,20 @@ const hasConfidence =
 
           setBoosterItems((prev) => [...prev, newEntry]);
           lastBoosterCardIdRef.current = matchedCard.id;
+          // Mesmo salvamento do scanner avulso, sem fechar a câmera.
+          const result = await onCardMatchedRef.current(matchedCard, dataUrl, true);
+          if (session !== scanSessionRef.current) return;
+          setStatusMsg(language === 'pt'
+            ? (result.cloud ? 'Carta salva no álbum e no Supabase.' : result.local ? 'Carta salva neste dispositivo; falha de sincronização.' : 'Carta registrada no álbum aberto, mas não persistida.')
+            : (result.cloud ? 'Card saved to binder and cloud.' : result.local ? 'Card saved locally; cloud sync failed.' : 'Card added to open binder, but not persisted.'));
+          if (!result.cloud) setErrorMsg(result.error ?? (language === 'pt' ? 'Não foi possível confirmar o salvamento no Supabase.' : 'Cloud save could not be confirmed.'));
         } else {
-          onCardMatched(matchedCard, dataUrl);
+          await onCardMatchedRef.current(matchedCard, dataUrl);
         }
-      }    } catch (err: any) {
+      } else {
+        setStatusMsg(language === 'pt' ? 'Carta não identificada com segurança. Mostre o número e a imagem.' : 'Card not confidently identified. Show its number and artwork.');
+      }
+    } catch (err: any) {
       setErrorMsg(
         err?.message ||
           (language === 'pt'
@@ -976,6 +631,7 @@ const hasConfidence =
             : 'Error processing visual recognition.')
       );
     } finally {
+      scanningRef.current = false;
       setIsScanning(false);
     }
   };
@@ -997,7 +653,7 @@ const hasConfidence =
       visible={visible}
       transparent
       animationType="fade"
-      onRequestClose={onClose}
+      onRequestClose={() => { if (!isScanning && !isRecording) onClose(); }}
     >
       <View style={styles.backdrop}>
         <View style={styles.modalCard}>
@@ -1011,7 +667,7 @@ const hasConfidence =
                 ? 'Reconhecer Carta pela Câmera'
                 : 'Scan Card by Image'}
             </Text>
-            <TouchableOpacity style={styles.closeBtn} onPress={onClose}>
+            <TouchableOpacity style={styles.closeBtn} disabled={isScanning || isRecording} onPress={onClose}>
               <Text style={styles.closeText}>✕</Text>
             </TouchableOpacity>
           </View>
@@ -1019,6 +675,7 @@ const hasConfidence =
           <View style={styles.topControlsRow}>
             <TouchableOpacity
               style={styles.scopeToggle}
+              disabled={isScanning || isRecording}
               onPress={() => setSearchAllSets((prev) => !prev)}
             >
               <Text style={styles.scopeText}>
@@ -1037,12 +694,11 @@ const hasConfidence =
                 styles.boosterToggle,
                 boosterMode && styles.boosterToggleActive,
               ]}
+              disabled={isRecording || isScanning}
               onPress={() => {
+                if (isRecording || isScanning) return;
                 const next = !boosterMode;
                 setBoosterMode(next);
-                if (!next && isRecording) {
-                  stopRecording(false);
-                }
               }}
             >
               <Text style={styles.scopeText}>
@@ -1129,7 +785,7 @@ const hasConfidence =
               <TouchableOpacity
                 style={styles.scopeToggle}
                 onPress={handleToggleCamera}
-                disabled={isScanning}
+                disabled={isScanning || isRecording}
               >
                 <Text style={styles.scopeText}>
                   {language === 'pt'
@@ -1193,6 +849,19 @@ const hasConfidence =
             </View>
           )}
 
+          {boosterMode && isRecording && lastMatchedEntry && (
+            <TouchableOpacity
+              style={styles.scopeToggle}
+              disabled={isScanning}
+              onPress={() => {
+                lastBoosterCardIdRef.current = null;
+                void handleScanCard();
+              }}
+            >
+              <Text style={styles.scopeText}>{language === 'pt' ? 'Registrar outra cópia da mesma carta' : 'Register another copy of this card'}</Text>
+            </TouchableOpacity>
+          )}
+
           {statusMsg && <Text style={styles.statusText}>{statusMsg}</Text>}
           {errorMsg && <Text style={styles.errorText}>{errorMsg}</Text>}
 
@@ -1218,6 +887,7 @@ const hasConfidence =
             {boosterMode && (
               <TouchableOpacity
                 style={isRecording ? styles.stopBtn : styles.recBtn}
+                disabled={isScanning}
                 onPress={() =>
                   isRecording ? handleFinishBooster() : startRecording()
                 }
@@ -1234,7 +904,7 @@ const hasConfidence =
               </TouchableOpacity>
             )}
 
-            <TouchableOpacity style={styles.cancelBtn} onPress={onClose}>
+            <TouchableOpacity style={styles.cancelBtn} disabled={isScanning || isRecording} onPress={onClose}>
               <Text style={styles.btnText}>
                 {language === 'pt' ? 'Fechar' : 'Close'}
               </Text>

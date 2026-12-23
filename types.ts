@@ -30,3 +30,10 @@ export interface SurpriseCardDraft {
   imageUrl?: string;
   referenceImageUrl?: string;
 }
+
+// Resultado explícito do salvamento, compartilhado por scanner e booster.
+export interface CardSaveResult {
+  local: boolean;
+  cloud: boolean;
+  error?: string;
+}
