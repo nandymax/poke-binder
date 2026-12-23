@@ -5,11 +5,19 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { GoogleGenAI, Type } from '@google/genai';
 import { Currency, Language, PokemonCardItem, CardSaveResult } from './types';
+import {
+  aggregateBoosters, coverCrop, createBoosterSummary, drawBoosterOverlay,
+  isSpecialCard, loadBoosterHistory, loadBoosterPreferences, parseCostCents,
+  RARE_CELEBRATION_MS, saveBoosterHistory, saveBoosterPreferences, videoDimensions,
+  type BoosterPreferences, type BoosterSummary,
+} from './boosterTools';
 
 export interface CameraMatchResult {
   matched: boolean;
@@ -38,8 +46,13 @@ function formatMoney(amount: number, language: Language): string {
   }).format(amount);
 }
 
+function formatCents(cents: number, currency: Currency, language: Language): string {
+  return new Intl.NumberFormat(language === 'pt' ? 'pt-BR' : 'en-US', { style: 'currency', currency }).format(cents / 100);
+}
+
 interface CardCameraScannerProps {
   visible: boolean;
+  userId: string;
   cards: PokemonCardItem[];
   activeSetId: string;
   language: Language;
@@ -122,6 +135,7 @@ async function urlToInlinePart(url: string): Promise<InlineImagePart | null> {
 
 export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
   visible,
+  userId,
   cards,
   activeSetId,
   language,
@@ -135,6 +149,47 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
   const streamRef = useRef<MediaStream | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<BlobPart[]>([]);
+  const recordingStreamRef = useRef<MediaStream | null>(null);
+  const recordingOptsRef = useRef<{ prefs: BoosterPreferences; startedAt: number; costCents: number | null; currency: Currency; id: string } | null>(null);
+  const boosterItemsRef = useRef<BoosterEntry[]>([]);
+  const rareStartedAtRef = useRef<number | null>(null);
+  const rareTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [rareActive, setRareActive] = useState(false);
+  const [preferences, setPreferences] = useState(() => loadBoosterPreferences(userId));
+  const [history, setHistory] = useState(() => loadBoosterHistory(userId));
+  const [finishedSummary, setFinishedSummary] = useState<BoosterSummary | null>(null);
+  const [costInput, setCostInput] = useState('');
+  const [showSettings, setShowSettings] = useState(true);
+  const [showHistory, setShowHistory] = useState(false);
+  const [isFinalizing, setIsFinalizing] = useState(false);
+  const [storageNotice, setStorageNotice] = useState<string | null>(null);
+  const currency: Currency = language === 'pt' ? 'BRL' : 'USD';
+  const inputCostCents = parseCostCents(costInput, currency);
+  const invalidCost = Boolean(costInput.trim()) && inputCostCents === null;
+  const portrait = preferences.format === 'vertical';
+  const { width: windowWidth } = useWindowDimensions();
+  const previewWidth = Math.max(80, Math.min(portrait ? 225 : 400, windowWidth - 72));
+  const previewHeight = previewWidth * (portrait ? 16 / 9 : 9 / 16);
+  const stats = aggregateBoosters(history, currency);
+  const tr = (pt: string, en: string) => language === 'pt' ? pt : en;
+  const updatePreferences = (patch: Partial<BoosterPreferences>) => {
+    const next = { ...preferences, ...patch };
+    setPreferences(next);
+    if (!saveBoosterPreferences(userId, next)) setStorageNotice(tr('Não foi possível guardar as preferências no navegador.', 'Could not save preferences in this browser.'));
+  };
+  const clearRareCelebration = () => {
+    if (rareTimerRef.current !== null) clearTimeout(rareTimerRef.current);
+    rareTimerRef.current = null;
+    rareStartedAtRef.current = null;
+    setRareActive(false);
+  };
+  const celebrateCard = () => {
+    if (!recordingOptsRef.current?.prefs.celebrateRare) return;
+    if (rareTimerRef.current !== null) clearTimeout(rareTimerRef.current);
+    rareStartedAtRef.current = Date.now();
+    setRareActive(true);
+    rareTimerRef.current = setTimeout(clearRareCelebration, RARE_CELEBRATION_MS);
+  };
 
   const [boosterMode, setBoosterMode] = useState(initialBoosterMode);
   const [isRecording, setIsRecording] = useState(false);
@@ -165,8 +220,8 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
         ? `TOTAL BOOSTER (${boosterItems.length}): ${formatMoney(boosterTotal, language)}`
         : `BOOSTER TOTAL (${boosterItems.length}): ${formatMoney(boosterTotal, language)}`,
       currentText: lastMatchedEntry
-        ? `${langPt ? lastMatchedEntry.card.namePt : lastMatchedEntry.card.nameEn} - ${formatMoney(lastMatchedEntry.price, language)}`
-        : '—',
+        ? `${langPt ? 'Atual' : 'Current'}: ${langPt ? lastMatchedEntry.card.namePt : lastMatchedEntry.card.nameEn} - ${formatMoney(lastMatchedEntry.price, language)}`
+        : '',
     };
   }, [boosterItems, boosterTotal, lastMatchedEntry, language]);
 
@@ -175,18 +230,17 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [searchAllSets, setSearchAllSets] = useState(false);
 
-  const downloadRecordedVideo = (recorder: MediaRecorder | null) => {
-    if (recordedChunksRef.current.length === 0) return;
+  const downloadRecordedVideo = (recorder: MediaRecorder, chunks: BlobPart[]) => {
+    if (chunks.length === 0) return;
     const mimeType = recorder?.mimeType || 'video/webm';
     const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
-    const blob = new Blob(recordedChunksRef.current, { type: mimeType });
+    const blob = new Blob(chunks, { type: mimeType });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
     a.download = `booster-${activeSetId || 'set'}-${Date.now()}.${ext}`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 5000);
-    recordedChunksRef.current = [];
   };
 
   const stopCanvasLoop = () => {
@@ -196,43 +250,58 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
     }
   };
 
-  const stopRecording = (shouldDownload = true) => {
+  const stopRecording = (shouldDownload = true): boolean => {
     const recorder = mediaRecorderRef.current;
+    const chunks = recordedChunksRef.current;
+    const output = recordingStreamRef.current;
     mediaRecorderRef.current = null;
+    recordingStreamRef.current = null;
+    recordedChunksRef.current = [];
     setIsRecording(false);
     stopCanvasLoop();
+    clearRareCelebration();
+    if (!recorder) return false;
 
-    if (!recorder) {
-      if (!shouldDownload) recordedChunksRef.current = [];
-      return;
-    }
-
-    if (shouldDownload) {
-      recorder.onstop = () => {
-        downloadRecordedVideo(recorder);
-      };
-    } else {
-      recorder.onstop = () => {
-        recordedChunksRef.current = [];
-      };
-    }
-
-    if (recorder.state !== 'inactive') {
+    const release = () => output?.getVideoTracks().forEach(track => track.stop());
+    if (shouldDownload) setIsFinalizing(true);
+    recorder.onstop = () => {
       try {
-        recorder.stop();
+        if (shouldDownload && chunks.length > 0) downloadRecordedVideo(recorder, chunks);
+        else if (shouldDownload) setErrorMsg(tr('O navegador não gerou o vídeo. As cartas reconhecidas continuam no álbum.', 'The browser did not generate a video. Recognized cards remain in the binder.'));
       } catch {
-        recordedChunksRef.current = [];
+        if (shouldDownload) setErrorMsg(tr('Não foi possível baixar o vídeo. As cartas reconhecidas continuam no álbum.', 'Could not download the video. Recognized cards remain in the binder.'));
+      } finally {
+        release();
+        if (shouldDownload) setIsFinalizing(false);
       }
+    };
+    try {
+      if (recorder.state === 'inactive') {
+        release();
+        setIsFinalizing(false);
+        return false;
+      }
+      recorder.stop();
+      return true;
+    } catch {
+      release();
+      setIsFinalizing(false);
+      setErrorMsg(tr('Não foi possível finalizar o vídeo.', 'Could not finalize the video.'));
+      return false;
     }
   };
 
   const startRecording = () => {
-    if (Platform.OS !== 'web' || isRecording) return;
+    if (Platform.OS !== 'web' || isRecording || isFinalizing || mediaRecorderRef.current) return;
+    if (invalidCost) {
+      setErrorMsg(tr('Informe um preço válido ou deixe o campo vazio.', 'Enter a valid price or leave it empty.'));
+      return;
+    }
     const stream = streamRef.current;
     const video = videoRef.current;
     const recCanvas = recordCanvasRef.current;
 
-    if (!stream || !video || !recCanvas || typeof MediaRecorder === 'undefined') {
+    if (!stream || !video || !video.videoWidth || !video.videoHeight || !recCanvas || typeof MediaRecorder === 'undefined') {
       setErrorMsg(
         language === 'pt'
           ? 'Gravação de vídeo não suportada neste navegador.'
@@ -242,8 +311,10 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
     }
 
     try {
-      recCanvas.width = video.videoWidth || 1280;
-      recCanvas.height = video.videoHeight || 720;
+      const opts = { prefs: { ...preferences, watermark: preferences.watermark.trim() }, startedAt: Date.now(), costCents: inputCostCents, currency, id: `${Date.now()}-${Math.random().toString(36).slice(2)}` };
+      const dimensions = videoDimensions(opts.prefs.format);
+      recCanvas.width = dimensions.width;
+      recCanvas.height = dimensions.height;
       const ctx = recCanvas.getContext('2d');
       if (!ctx) {
         throw new Error('Canvas 2D indisponível');
@@ -251,71 +322,56 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
 
       stopCanvasLoop();
 
+      // Reinicia a sessão antes de desenhar o primeiro quadro.
+      clearRareCelebration();
+      boosterOverlayRef.current = {
+        totalText: tr(`TOTAL BOOSTER (0): ${formatMoney(0, language)}`, `BOOSTER TOTAL (0): ${formatMoney(0, language)}`),
+        currentText: '',
+      };
+      boosterItemsRef.current = [];
+      setBoosterItems([]);
+      setLastMatchedEntry(null);
+      setFinishedSummary(null);
+      lastBoosterCardIdRef.current = null;
+      recordingOptsRef.current = opts;
+
       const renderOverlayFrame = () => {
-        if (video.readyState >= 2) {
-          ctx.drawImage(video, 0, 0, recCanvas.width, recCanvas.height);
+        if (video.readyState >= 2 && video.videoWidth && video.videoHeight) {
+          const crop = coverCrop(video.videoWidth, video.videoHeight, recCanvas.width, recCanvas.height);
+          ctx.drawImage(video, crop.x, crop.y, crop.width, crop.height, 0, 0, recCanvas.width, recCanvas.height);
         }
-
-        const { totalText, currentText } = boosterOverlayRef.current;
-        const centerX = recCanvas.width / 2;
-        const topPadding = 12;
-        const lineHeight = 26;
-        const hasCurrent = Boolean(currentText && currentText !== '—');
-        const boxHeight = topPadding + (hasCurrent ? 2 : 1) * lineHeight + 8;
-        const maxTextWidth = Math.max(1, recCanvas.width - 24);
-
-        ctx.save();
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
-        ctx.fillRect(0, 0, recCanvas.width, boxHeight);
-
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'top';
-        let y = topPadding;
-
-        ctx.fillStyle = '#4ADE80';
-        ctx.font = 'bold 22px sans-serif';
-        ctx.fillText(totalText, centerX, y, maxTextWidth);
-        y += lineHeight;
-
-        if (hasCurrent) {
-          ctx.fillStyle = '#FACC15';
-          ctx.font = 'bold 18px sans-serif';
-          ctx.fillText(
-            language === 'pt' ? `Atual: ${currentText}` : `Current: ${currentText}`,
-            centerX,
-            y,
-            maxTextWidth
-          );
-        }
-        ctx.restore();
-
+        drawBoosterOverlay(ctx, recCanvas.width, recCanvas.height, opts.prefs.format, {
+          ...boosterOverlayRef.current,
+          watermark: opts.prefs.watermark,
+          rareText: tr('CARTA RARA!', 'RARE CARD!'),
+          rareElapsedMs: rareStartedAtRef.current === null ? null : Date.now() - rareStartedAtRef.current,
+        });
         recordRafRef.current = requestAnimationFrame(renderOverlayFrame);
       };
-       
 
       renderOverlayFrame();
-
       const mixedStream = recCanvas.captureStream(30);
       stream.getAudioTracks().forEach((track) => mixedStream.addTrack(track));
-
-      recordedChunksRef.current = [];
+      recordingStreamRef.current = mixedStream;
+      const chunks: BlobPart[] = [];
+      recordedChunksRef.current = chunks;
       const recorder = new MediaRecorder(mixedStream);
 
       recorder.ondataavailable = (event) => {
         if (event.data && event.data.size > 0) {
-          recordedChunksRef.current.push(event.data);
+          chunks.push(event.data);
         }
       };
 
-      setBoosterItems([]);
-      setLastMatchedEntry(null);
-      lastBoosterCardIdRef.current = null;
       recorder.start(1000);
       mediaRecorderRef.current = recorder;
       setIsRecording(true);
       setErrorMsg(null);
     } catch {
       stopCanvasLoop();
+      recordingStreamRef.current?.getVideoTracks().forEach(track => track.stop());
+      recordingStreamRef.current = null;
+      recordingOptsRef.current = null;
       setErrorMsg(
         language === 'pt'
           ? 'Não foi possível iniciar a gravação do booster.'
@@ -325,12 +381,24 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
   };
 
   const handleFinishBooster = () => {
-    stopRecording(true);
-    setStatusMsg(
-      language === 'pt'
-        ? `Booster finalizado! ${boosterItems.length} cartas • Total: ${formatMoney(boosterTotal, language)}`
-        : `Booster finished! ${boosterItems.length} cards • Total: ${formatMoney(boosterTotal, language)}`
-    );
+    const opts = recordingOptsRef.current;
+    if (!opts || !mediaRecorderRef.current || scanningRef.current) return;
+    const summary = createBoosterSummary(boosterItemsRef.current, {
+      id: opts.id, finishedAt: new Date().toISOString(),
+      durationSeconds: Math.max(0, Math.round((Date.now() - opts.startedAt) / 1000)),
+      currency: opts.currency, format: opts.prefs.format, costCents: opts.costCents,
+    });
+    recordingOptsRef.current = null;
+    const stopped = stopRecording(true);
+    setFinishedSummary(summary);
+    const nextHistory = [summary, ...history.filter(item => item.id !== summary.id)];
+    setHistory(nextHistory);
+    if (!saveBoosterHistory(userId, nextHistory)) {
+      setStorageNotice(tr('As estatísticas estão visíveis, mas não puderam ser guardadas no navegador.', 'Statistics are visible but could not be saved in this browser.'));
+    }
+    setStatusMsg(stopped
+      ? tr(`Booster finalizado! ${summary.cardCount} cartas • Total: ${formatMoney(summary.totalCents / 100, language)}`, `Booster finished! ${summary.cardCount} cards • Total: ${formatMoney(summary.totalCents / 100, language)}`)
+      : tr('Booster registrado; não foi possível concluir o vídeo.', 'Booster recorded; the video could not be finalized.'));
   };
 
   const stopCamera = () => {
@@ -387,7 +455,12 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
       setStatusMsg(null);
       setIsScanning(false);
       setBoosterItems([]);
+      boosterItemsRef.current = [];
       setLastMatchedEntry(null);
+      setFinishedSummary(null);
+      setShowHistory(false);
+      setCostInput('');
+      recordingOptsRef.current = null;
       setBoosterMode(false);
       lastBoosterCardIdRef.current = null;
       return;
@@ -492,19 +565,19 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
     );
 
     try {
-      const scale =
-        video.videoWidth > MAX_CAPTURE_WIDTH
-          ? MAX_CAPTURE_WIDTH / video.videoWidth
-          : 1;
-      canvas.width = Math.round(video.videoWidth * scale);
-      canvas.height = Math.round(video.videoHeight * scale);
+      const outputFormat = recordingOptsRef.current?.prefs.format;
+      const dimensions = outputFormat ? videoDimensions(outputFormat) : { width: video.videoWidth, height: video.videoHeight };
+      const crop = coverCrop(video.videoWidth, video.videoHeight, dimensions.width, dimensions.height);
+      const scale = Math.min(1, MAX_CAPTURE_WIDTH / Math.max(crop.width, crop.height));
+      canvas.width = Math.max(1, Math.round(crop.width * scale));
+      canvas.height = Math.max(1, Math.round(crop.height * scale));
 
       const ctx = canvas.getContext('2d');
       if (!ctx) {
         throw new Error('Canvas context unavailable');
       }
 
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      ctx.drawImage(video, crop.x, crop.y, crop.width, crop.height, 0, 0, canvas.width, canvas.height);
       const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
       const cleanBase64 = dataUrl.replace(/^data:image\/\w+;base64,/, '');
 
@@ -596,7 +669,9 @@ Não invente IDs e não estime preços.
           };
           setLastMatchedEntry(newEntry);
 
-          setBoosterItems((prev) => [...prev, newEntry]);
+          boosterItemsRef.current = [...boosterItemsRef.current, newEntry];
+          setBoosterItems(boosterItemsRef.current);
+          if (isSpecialCard(matchedCard)) celebrateCard();
           lastBoosterCardIdRef.current = matchedCard.id;
           // Mesmo salvamento do scanner avulso, sem fechar a câmera.
           const result = await onCardMatchedRef.current(matchedCard, dataUrl, true);
@@ -641,7 +716,7 @@ Não invente IDs e não estime preços.
       visible={visible}
       transparent
       animationType="fade"
-      onRequestClose={() => { if (!isScanning && !isRecording) onClose(); }}
+      onRequestClose={() => { if (!isScanning && !isRecording && !isFinalizing) onClose(); }}
     >
       <View style={styles.backdrop}>
         <View style={styles.modalCard}>
@@ -655,15 +730,16 @@ Não invente IDs e não estime preços.
                 ? 'Reconhecer Carta pela Câmera'
                 : 'Scan Card by Image'}
             </Text>
-            <TouchableOpacity style={styles.closeBtn} disabled={isScanning || isRecording} onPress={onClose}>
+            <TouchableOpacity style={styles.closeBtn} disabled={isScanning || isRecording || isFinalizing} onPress={onClose}>
               <Text style={styles.closeText}>✕</Text>
             </TouchableOpacity>
           </View>
 
+          <ScrollView style={styles.modalScroll} contentContainerStyle={styles.modalScrollContent} keyboardShouldPersistTaps="handled">
           <View style={styles.topControlsRow}>
             <TouchableOpacity
               style={styles.scopeToggle}
-              disabled={isScanning || isRecording}
+              disabled={isScanning || isRecording || isFinalizing}
               onPress={() => setSearchAllSets((prev) => !prev)}
             >
               <Text style={styles.scopeText}>
@@ -682,9 +758,9 @@ Não invente IDs e não estime preços.
                 styles.boosterToggle,
                 boosterMode && styles.boosterToggleActive,
               ]}
-              disabled={isRecording || isScanning}
+              disabled={isRecording || isScanning || isFinalizing}
               onPress={() => {
-                if (isRecording || isScanning) return;
+                if (isRecording || isScanning || isFinalizing) return;
                 const next = !boosterMode;
                 setBoosterMode(next);
               }}
@@ -701,8 +777,65 @@ Não invente IDs e não estime preços.
             </TouchableOpacity>
           </View>
 
+          {boosterMode && !isRecording && !isFinalizing && (
+            <View style={styles.creatorPanel}>
+              <TouchableOpacity accessibilityRole="button" onPress={() => setShowSettings(value => !value)} style={styles.sectionToggle}>
+                <Text style={styles.sectionTitle}>{tr('Configurações da gravação', 'Recording settings')}</Text>
+                <Text style={styles.sectionArrow}>{showSettings ? '−' : '+'}</Text>
+              </TouchableOpacity>
+              {showSettings && (
+                <View style={styles.settingsContent}>
+                  <Text style={styles.fieldLabel}>{tr('Formato do vídeo', 'Video format')}</Text>
+                  <View style={styles.formatRow}>
+                    <TouchableOpacity accessibilityRole="button" accessibilityState={{ selected: !portrait }} onPress={() => updatePreferences({ format: 'horizontal' })} style={[styles.formatOption, !portrait && styles.formatSelected]}>
+                      <Text style={styles.formatTitle}>{tr('Horizontal', 'Landscape')} · 16:9</Text>
+                      <Text style={styles.fieldHint}>1280 × 720</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity accessibilityRole="button" accessibilityState={{ selected: portrait }} onPress={() => updatePreferences({ format: 'vertical' })} style={[styles.formatOption, portrait && styles.formatSelected]}>
+                      <Text style={styles.formatTitle}>{tr('Vertical', 'Portrait')} · 9:16</Text>
+                      <Text style={styles.fieldHint}>720 × 1280</Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  <Text style={styles.fieldLabel}>{tr('Preço pago pelo booster', 'Booster purchase price')} ({currency})</Text>
+                  <TextInput
+                    accessibilityLabel={tr('Preço pago pelo booster', 'Booster purchase price')}
+                    value={costInput}
+                    onChangeText={setCostInput}
+                    placeholder={tr('Opcional · 0,00', 'Optional · 0.00')}
+                    placeholderTextColor="#8894A7"
+                    keyboardType="decimal-pad"
+                    maxLength={16}
+                    style={[styles.creatorInput, invalidCost && styles.invalidInput]}
+                  />
+                  {invalidCost && <Text style={styles.invalidHint}>{tr('Use um valor positivo válido, ou deixe em branco.', 'Use a valid nonnegative amount, or leave it blank.')}</Text>}
+
+                  <Text style={styles.fieldLabel}>{tr('Marca-d’água do canal', 'Channel watermark')}</Text>
+                  <TextInput
+                    accessibilityLabel={tr('Marca-d’água do canal', 'Channel watermark')}
+                    value={preferences.watermark}
+                    onChangeText={watermark => updatePreferences({ watermark })}
+                    placeholder="@seucanal"
+                    placeholderTextColor="#8894A7"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    maxLength={40}
+                    style={styles.creatorInput}
+                  />
+                  <TouchableOpacity accessibilityRole="switch" accessibilityState={{ checked: preferences.celebrateRare }} style={styles.switchRow} onPress={() => updatePreferences({ celebrateRare: !preferences.celebrateRare })}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.formatTitle}>{tr('Animação de carta rara', 'Rare-card animation')}</Text>
+                      <Text style={styles.fieldHint}>{tr('Brilho dourado por 2,6 segundos', 'Golden glow for 2.6 seconds')}</Text>
+                    </View>
+                    <View style={[styles.switchTrack, preferences.celebrateRare && styles.switchOn]}><View style={[styles.switchThumb, preferences.celebrateRare && styles.switchThumbOn]} /></View>
+                  </TouchableOpacity>
+                </View>
+              )}
+            </View>
+          )}
+
           {Platform.OS === 'web' ? (
-            <View style={styles.cameraBox}>
+            <View style={[styles.cameraBox, boosterMode && { width: previewWidth, height: previewHeight, alignSelf: 'center' }]}>
               <video
                 ref={videoRef}
                 autoPlay
@@ -738,6 +871,16 @@ Não invente IDs e não estime preços.
                 )}
               </View>
             )}
+              {boosterMode && rareActive && (
+                <View pointerEvents="none" style={styles.rarePreview}>
+                  <Text style={styles.rarePreviewBadge}>{tr('CARTA RARA!', 'RARE CARD!')}</Text>
+                </View>
+              )}
+              {boosterMode && Boolean(preferences.watermark.trim()) && (
+                <View pointerEvents="none" style={[styles.watermarkPreview, portrait && styles.watermarkPortrait]}>
+                  <Text numberOfLines={1} style={styles.watermarkText}>{preferences.watermark.trim()}</Text>
+                </View>
+              )}
               {isRecording && (
                 <View style={styles.recBadge} pointerEvents="none">
                   <View style={styles.recDot} />
@@ -758,12 +901,12 @@ Não invente IDs e não estime preços.
             </View>
           )}
             
-          {Platform.OS === 'web' && (
+          {Platform.OS === 'web' && !isRecording && (
             <View style={styles.topControlsRow}>
               <TouchableOpacity
                 style={styles.scopeToggle}
                 onPress={handleToggleCamera}
-                disabled={isScanning || isRecording}
+                disabled={isScanning || isRecording || isFinalizing}
               >
                 <Text style={styles.scopeText}>
                   {language === 'pt'
@@ -778,7 +921,7 @@ Não invente IDs e não estime preços.
             </View>
           )}
 
-          {boosterMode && (
+          {boosterMode && !isRecording && boosterItems.length > 0 && (
             <View style={styles.boosterPanel}>
               <View style={styles.boosterStatsRow}>
                 <View style={styles.statBox}>
@@ -827,6 +970,78 @@ Não invente IDs e não estime preços.
             </View>
           )}
 
+          {boosterMode && finishedSummary && !isRecording && (
+            <View style={styles.creatorPanel}>
+              <Text style={styles.sectionTitle}>{tr('Resultado da abertura', 'Opening result')}</Text>
+              <View style={styles.summaryGrid}>
+                <View style={styles.summaryTile}>
+                  <Text style={styles.fieldHint}>{tr('Valor estimado das cartas', 'Estimated card value')}</Text>
+                  <Text style={[styles.summaryNumber, styles.positive]}>{formatCents(finishedSummary.totalCents, finishedSummary.currency, language)}</Text>
+                </View>
+                <View style={styles.summaryTile}>
+                  <Text style={styles.fieldHint}>{tr('Preço pago', 'Purchase price')}</Text>
+                  <Text style={styles.summaryNumber}>{finishedSummary.costCents === null ? tr('Não informado', 'Not provided') : formatCents(finishedSummary.costCents, finishedSummary.currency, language)}</Text>
+                </View>
+              </View>
+              {finishedSummary.costCents !== null && (
+                <View style={styles.balanceLine}>
+                  <Text style={styles.fieldLabel}>{tr('Diferença estimada', 'Estimated difference')}</Text>
+                  <Text style={[styles.summaryNumber, finishedSummary.totalCents >= finishedSummary.costCents ? styles.positive : styles.negative]}>
+                    {finishedSummary.totalCents >= finishedSummary.costCents ? '+' : ''}{formatCents(finishedSummary.totalCents - finishedSummary.costCents, finishedSummary.currency, language)}
+                  </Text>
+                </View>
+              )}
+              <Text style={styles.fieldHint}>{tr('Valores do catálogo, não são valores de venda garantidos.', 'Catalog values, not guaranteed sale prices.')}</Text>
+              <Text style={styles.historyLine}>{finishedSummary.cardCount} {tr('cartas', 'cards')} · {finishedSummary.uniqueCount} {tr('distintas', 'unique')} · {finishedSummary.rareCount} {tr('especiais', 'special')}</Text>
+              {finishedSummary.bestCard && <Text style={styles.bestCard}>{tr('Carta de maior valor:', 'Highest-value card:')} {language === 'pt' ? finishedSummary.bestCard.namePt : finishedSummary.bestCard.nameEn} · {formatCents(finishedSummary.bestCard.valueCents, finishedSummary.currency, language)}</Text>}
+            </View>
+          )}
+
+          {boosterMode && !isRecording && !isFinalizing && (
+            <View style={styles.creatorPanel}>
+              <TouchableOpacity accessibilityRole="button" style={styles.sectionToggle} onPress={() => setShowHistory(value => !value)}>
+                <Text style={styles.sectionTitle}>{tr('Estatísticas e histórico', 'Statistics & history')} ({stats.boosterCount})</Text>
+                <Text style={styles.sectionArrow}>{showHistory ? '−' : '+'}</Text>
+              </TouchableOpacity>
+              {showHistory && (
+                <View style={styles.settingsContent}>
+                  <Text style={styles.fieldHint}>{tr('Histórico deste usuário no navegador atual.', 'History for this user in the current browser.')}</Text>
+                  <View style={styles.summaryGrid}>
+                    <View style={styles.summaryTile}><Text style={styles.fieldHint}>Boosters</Text><Text style={styles.summaryNumber}>{stats.boosterCount}</Text></View>
+                    <View style={styles.summaryTile}><Text style={styles.fieldHint}>{tr('Cartas abertas', 'Cards opened')}</Text><Text style={styles.summaryNumber}>{stats.cardCount}</Text></View>
+                    <View style={styles.summaryTile}><Text style={styles.fieldHint}>{tr('Especiais', 'Special')}</Text><Text style={styles.summaryNumber}>{stats.rareCount}</Text></View>
+                  </View>
+                  <Text style={styles.fieldLabel}>{tr('Valores em', 'Values in')} {currency} · {stats.currencyCount} {tr('boosters', 'boosters')}</Text>
+                  <View style={styles.summaryGrid}>
+                    <View style={styles.summaryTile}><Text style={styles.fieldHint}>{tr('Valor total estimado', 'Estimated total')}</Text><Text style={[styles.summaryNumber, styles.positive]}>{formatCents(stats.totalCents, currency, language)}</Text></View>
+                    <View style={styles.summaryTile}><Text style={styles.fieldHint}>{tr('Média por booster', 'Average per booster')}</Text><Text style={styles.summaryNumber}>{formatCents(stats.averageCents, currency, language)}</Text></View>
+                  </View>
+                  {stats.pricedCount > 0 && (
+                    <View style={styles.summaryGrid}>
+                      <View style={styles.summaryTile}><Text style={styles.fieldHint}>{tr('Gasto informado', 'Recorded cost')}</Text><Text style={styles.summaryNumber}>{formatCents(stats.costCents, currency, language)}</Text></View>
+                      <View style={styles.summaryTile}><Text style={styles.fieldHint}>{tr('Diferença estimada', 'Estimated difference')} ({stats.pricedCount})</Text><Text style={[styles.summaryNumber, stats.balanceCents >= 0 ? styles.positive : styles.negative]}>{stats.balanceCents >= 0 ? '+' : ''}{formatCents(stats.balanceCents, currency, language)}</Text></View>
+                    </View>
+                  )}
+                  {stats.bestCard && <Text style={styles.bestCard}>{tr('Melhor carta:', 'Best card:')} {language === 'pt' ? stats.bestCard.namePt : stats.bestCard.nameEn} · {formatCents(stats.bestCard.valueCents, currency, language)}</Text>}
+                  {history.length > 0 ? (
+                    <View style={styles.historyEntries}>
+                      <Text style={styles.fieldLabel}>{tr('Últimas aberturas', 'Recent openings')}</Text>
+                      {history.slice(0, 10).map(item => (
+                        <View key={item.id} style={styles.historyEntry}>
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.historyLine}>{new Date(item.finishedAt).toLocaleString(language === 'pt' ? 'pt-BR' : 'en-US', { dateStyle: 'short', timeStyle: 'short' })}</Text>
+                            <Text style={styles.fieldHint}>{item.cardCount} {tr('cartas', 'cards')} · {item.rareCount} {tr('especiais', 'special')} · {item.format === 'vertical' ? '9:16' : '16:9'}</Text>
+                          </View>
+                          <Text style={[styles.summaryNumber, styles.positive]}>{formatCents(item.totalCents, item.currency, language)}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  ) : <Text style={styles.fieldHint}>{tr('Finalize seu primeiro booster para começar o histórico.', 'Finish your first booster to begin the history.')}</Text>}
+                </View>
+              )}
+            </View>
+          )}
+
           {boosterMode && isRecording && lastMatchedEntry && (
             <TouchableOpacity
               style={styles.scopeToggle}
@@ -842,6 +1057,8 @@ Não invente IDs e não estime preços.
 
           {statusMsg && <Text style={styles.statusText}>{statusMsg}</Text>}
           {errorMsg && <Text style={styles.errorText}>{errorMsg}</Text>}
+          {storageNotice && !isRecording && <Text style={styles.errorText}>{storageNotice}</Text>}
+          </ScrollView>
 
           <View style={styles.actions}>
             {!boosterMode && (
@@ -865,13 +1082,13 @@ Não invente IDs e não estime preços.
             {boosterMode && (
               <TouchableOpacity
                 style={isRecording ? styles.stopBtn : styles.recBtn}
-                disabled={isScanning}
+                disabled={isScanning || isFinalizing || (!isRecording && invalidCost)}
                 onPress={() =>
                   isRecording ? handleFinishBooster() : startRecording()
                 }
               >
                 <Text style={styles.btnText}>
-                  {isRecording
+                  {isFinalizing ? tr('Finalizando…', 'Finalizing…') : isRecording
                     ? language === 'pt'
                       ? 'Finalizar & Baixar'
                       : 'Finish & Save'
@@ -882,7 +1099,7 @@ Não invente IDs e não estime preços.
               </TouchableOpacity>
             )}
 
-            <TouchableOpacity style={styles.cancelBtn} disabled={isScanning || isRecording} onPress={onClose}>
+            <TouchableOpacity style={styles.cancelBtn} disabled={isScanning || isRecording || isFinalizing} onPress={onClose}>
               <Text style={styles.btnText}>
                 {language === 'pt' ? 'Fechar' : 'Close'}
               </Text>
@@ -905,13 +1122,53 @@ const styles = StyleSheet.create({
   },
   modalCard: {
     width: '100%',
-    maxWidth: 420,
+    maxWidth: 460,
+    maxHeight: '95%',
     backgroundColor: '#111827',
     borderRadius: 14,
     padding: 16,
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.16)',
   },
+  modalScroll: { flexShrink: 1 },
+  modalScrollContent: { paddingBottom: 4 },
+  creatorPanel: {
+    marginBottom: 10, marginTop: 6, padding: 12, borderRadius: 10,
+    backgroundColor: '#1B2638', borderColor: '#334155', borderWidth: 1,
+  },
+  sectionToggle: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+  sectionTitle: { color: '#F1F5F9', fontWeight: '700', fontSize: 14 },
+  sectionArrow: { color: '#93C5FD', fontWeight: '800', fontSize: 18 },
+  settingsContent: { gap: 8, marginTop: 10 },
+  fieldLabel: { color: '#DCE5F0', fontWeight: '600', fontSize: 12 },
+  fieldHint: { color: '#A7B4C6', fontSize: 11, lineHeight: 15 },
+  formatRow: { flexDirection: 'row', gap: 8 },
+  formatOption: { flex: 1, borderRadius: 8, borderWidth: 1, borderColor: '#475569', padding: 9, gap: 3 },
+  formatSelected: { backgroundColor: '#183C55', borderColor: '#38BDF8' },
+  formatTitle: { color: '#F1F5F9', fontSize: 12, fontWeight: '700' },
+  creatorInput: { backgroundColor: '#0F172A', borderColor: '#475569', borderWidth: 1, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 9, color: '#F1F5F9', fontSize: 13 },
+  invalidInput: { borderColor: '#F87171' },
+  invalidHint: { color: '#FCA5A5', fontSize: 11 },
+  switchRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6 },
+  switchTrack: { width: 37, height: 21, borderRadius: 13, backgroundColor: '#64748B', padding: 3, justifyContent: 'center' },
+  switchOn: { backgroundColor: '#059669' },
+  switchThumb: { width: 15, height: 15, borderRadius: 8, backgroundColor: '#fff' },
+  switchThumbOn: { alignSelf: 'flex-end' },
+  rarePreview: { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, borderWidth: 3, borderColor: '#FACC15', zIndex: 17, alignItems: 'center' },
+  rarePreviewBadge: { marginTop: 61, borderRadius: 5, backgroundColor: '#422006', color: '#FDE047', paddingHorizontal: 8, paddingVertical: 4, fontWeight: '800', fontSize: 11 },
+  watermarkPreview: { position: 'absolute', bottom: 12, left: 7, maxWidth: '65%', backgroundColor: 'rgba(15,23,42,0.65)', padding: 4, borderRadius: 3, zIndex: 16 },
+  watermarkPortrait: { bottom: 48 },
+  watermarkText: { color: '#fff', fontSize: 10, fontWeight: '600' },
+  summaryGrid: { flexDirection: 'row', gap: 6, marginTop: 8 },
+  summaryTile: { flex: 1, minWidth: 0, backgroundColor: '#0F172A', padding: 8, borderRadius: 6, gap: 4 },
+  summaryNumber: { color: '#F1F5F9', fontSize: 14, fontWeight: '800' },
+  positive: { color: '#4ADE80' },
+  negative: { color: '#FCA5A5' },
+  balanceLine: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginVertical: 10 },
+  historyLine: { color: '#E2E8F0', fontSize: 12, fontWeight: '600', marginTop: 4 },
+  bestCard: { color: '#FDE047', fontSize: 12, fontWeight: '600', marginTop: 6 },
+  historyEntries: { gap: 6, marginTop: 8 },
+  historyEntry: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, borderTopColor: '#334155', borderTopWidth: 1, paddingVertical: 5 },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -991,8 +1248,8 @@ boosterTopCurrent: {
   },
   recBadge: {
   position: 'absolute',
-  top: 10,
-  left: 10,
+  bottom: 10,
+  right: 10,
   zIndex: 20,
   flexDirection: 'row',
   alignItems: 'center',

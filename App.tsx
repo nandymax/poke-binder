@@ -862,6 +862,8 @@ export default function App() {
       </ScrollView>
 
       <CardCameraScanner
+        key={currentUser.id}
+        userId={currentUser.id}
         visible={isCameraScannerOpen}
         cards={activeCards}
         usdToBrlRate={usdToBrlRate}
