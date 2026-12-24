@@ -3,14 +3,22 @@ import { PokemonCardItem } from './types';
 
 export const REFERENCE_BUCKET = 'card-references';
 
-// Fallback para buckets públicos que não permitem LIST. Não limita a consulta dinâmica.
+// Fallback da série /128 para buckets públicos que não permitem LIST.
+// As Clássicas são adicionadas pela listagem dinâmica, somente quando a imagem existir.
 const FALLBACK_FILES = Array.from({ length: 158 }, (_, i) =>
   `${String(i + 1).padStart(3, '0')}-128.png`
 );
 
 function referenceKey(value: string): string | null {
-  const match = value.trim().match(/^(\d{1,3})[-/]128(?:\.(?:png|jpe?g|webp))?$/i);
-  return match ? `${match[1].padStart(3, '0')}/128` : null;
+  const normalized = value.trim();
+  const main = normalized.match(/^(\d{1,3})[-/]128(?:\.(?:png|jpe?g|webp))?$/i);
+  if (main) return `${main[1].padStart(3, '0')}/128`;
+
+  // As Clássicas têm códigos internos "C 58", "C 106B" etc.
+  // Arquivos na raiz: C-058.png, C-106B.png (o sufixo distingue as variantes).
+  const classic = normalized.match(/^C[- ]+(\d{1,3})([A-Z]?)(?:\.(?:png|jpe?g|webp))?$/i);
+  if (classic) return `C ${Number(classic[1])}${classic[2].toUpperCase()}`;
+  return null;
 }
 
 export function getPublicReferenceUrl(fileName: string): string {
@@ -56,14 +64,16 @@ export function applyDefaultReferenceImages(
 ): PokemonCardItem[] {
   const publicRoot = getPublicReferenceUrl('');
   return cardList.map((card) => {
-    // Só a série /128 usa os arquivos 001-128.png etc.
-    // Evita confundir cartas de expansões diferentes, Clássicas e Energias.
+    // A série /128 e as Clássicas têm chaves independentes.
+    // Energias e outras expansões continuam fora do mapeamento.
     if (card.setId !== '30th-celebration-ptbr') return card;
     const existing = card.referenceImageUrl;
-    const usesRootReference = Boolean(
-      existing && existing.startsWith(publicRoot) &&
-      referenceKey(existing.slice(publicRoot.length).replace(/^\//, '').split('?')[0])
-    );
+    let rootFile = '';
+    if (existing?.startsWith(publicRoot)) {
+      rootFile = existing.slice(publicRoot.length).replace(/^\//, '').split('?')[0];
+      try { rootFile = decodeURIComponent(rootFile); } catch { /* Mantém o nome original. */ }
+    }
+    const usesRootReference = Boolean(rootFile && referenceKey(rootFile));
     if (existing && !usesRootReference) return card; // Referência personalizada.
     const key = referenceKey(card.cardNumber);
     const matchedUrl = key ? refMap.get(key) : undefined;
