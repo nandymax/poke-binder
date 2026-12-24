@@ -88,3 +88,35 @@ export function resolvePikachuReading<T extends CardIdentity>(cards: readonly T[
   if (observed.some(a => allKnown.has(a) && !expected.includes(a))) return;
   return observed.some(a => expected.includes(a)) ? possible : undefined;
 }
+
+export type PikachuSuggestionReason = 'attack' | 'number' | 'visual';
+
+export interface PikachuSuggestion<T> {
+  card: T;
+  reason: PikachuSuggestionReason;
+}
+
+// Uma sugestão nunca autoriza o salvamento automático. A leitura com número
+// E ataque confirmados permanece separada em resolvePikachuReading.
+export function suggestPikachuReading<T extends CardIdentity>(
+  cards: readonly T[], reading: PikachuReading, visualGuess?: T,
+): PikachuSuggestion<T> | undefined {
+  const name = normalizeCardText(typeof reading.name === 'string' ? reading.name : '');
+  if (name && name !== 'pikachu') return;
+  const regular = cards.filter(isRegularPikachu);
+  const number = reading.numberReadable === true ? printedPikachuNumber(reading.number) : null;
+  const numbered = number === null ? undefined : regular.find(card => printedPikachuNumber(card.cardNumber) === number);
+  // Se leu um número completo de outro conjunto/versão, não sugira um Pikachu regular.
+  if (reading.numberReadable === true && typeof reading.number === 'string' && reading.number.includes('/') && !numbered) return;
+  const observed = (Array.isArray(reading.attacks) ? reading.attacks : [])
+    .filter((attack): attack is string => typeof attack === 'string')
+    .map(attack => normalizeCardText(attack.replace(/\s+\d+\s*[×x+]?\s*$/i, '')))
+    .filter(Boolean);
+  const matchedAttacks = regular.filter(card => pikachuAttacks(card).some(attack => observed.includes(normalizeCardText(attack))));
+  // Número e ataque discordam, ou dois ataques apontam para versões diferentes.
+  // Não há um botão OK sugerindo uma escolha arbitrária nesses casos.
+  if (matchedAttacks.length > 1 || (numbered && matchedAttacks.length === 1 && matchedAttacks[0] !== numbered)) return;
+  if (matchedAttacks.length === 1) return { card: matchedAttacks[0], reason: 'attack' };
+  if (numbered) return { card: numbered, reason: 'number' };
+  if (visualGuess && isRegularPikachu(visualGuess) && regular.includes(visualGuess)) return { card: visualGuess, reason: 'visual' };
+}

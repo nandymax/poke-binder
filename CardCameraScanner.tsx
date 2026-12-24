@@ -19,7 +19,7 @@ import {
   RARE_CELEBRATION_MS, saveBoosterHistory, saveBoosterPreferences, videoDimensions,
   type BoosterPreferences, type BoosterSummary, type BoosterHistoryEntry,
 } from './boosterTools';
-import { cardDisplayName, isRegularPikachu, normalizeCardText, pikachuAttacks, printedPikachuNumber, resolvePikachuReading, type PikachuReading } from './pikachuCards';
+import { cardDisplayName, isRegularPikachu, normalizeCardText, pikachuAttacks, printedPikachuNumber, resolvePikachuReading, suggestPikachuReading, type PikachuReading, type PikachuSuggestionReason } from './pikachuCards';
 
 export interface CameraMatchResult {
   matched: boolean;
@@ -33,6 +33,12 @@ interface InlineImagePart {
     mimeType: string;
     data: string;
   };
+}
+
+interface PendingPikachu {
+  dataUrl: string;
+  reading: PikachuReading;
+  suggestion?: { cardId: string; reason: PikachuSuggestionReason };
 }
 
 interface BoosterEntry {
@@ -198,10 +204,17 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
   const [editBusy, setEditBusy] = useState(false);
   const editBusyRef = useRef(false);
   const [editNotice, setEditNotice] = useState<string | null>(null);
-  const pendingPikachuRef = useRef<{ dataUrl: string; reading: PikachuReading } | null>(null);
-  const [pendingPikachu, setPendingPikachu] = useState<{ dataUrl: string; reading: PikachuReading } | null>(null);
+  const pendingPikachuRef = useRef<PendingPikachu | null>(null);
+  const [pendingPikachu, setPendingPikachu] = useState<PendingPikachu | null>(null);
   const [pikachuQuery, setPikachuQuery] = useState('');
+  const [showManualPikachu, setShowManualPikachu] = useState(false);
   const [showAllPendingCards, setShowAllPendingCards] = useState(false);
+  const suggestedPikachu = pendingPikachu?.suggestion ? cards.find(card => card.id === pendingPikachu.suggestion?.cardId) : undefined;
+  const openManualPikachu = () => {
+    setShowManualPikachu(true);
+    setPikachuQuery('');
+    if (Platform.OS === 'web') requestAnimationFrame(() => document.getElementById('pending-pikachu-picker')?.scrollIntoView({ block: 'start' }));
+  };
   const [isFinalizing, setIsFinalizing] = useState(false);
   const [isStarting, setIsStarting] = useState(false);
   const [microphoneActive, setMicrophoneActive] = useState(false);
@@ -639,6 +652,7 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
     setAudioNotice(null);
     pendingPikachuRef.current = null;
     setPendingPikachu(null);
+    setShowManualPikachu(false);
     stopRecording(false);
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((track) => track.stop());
@@ -815,6 +829,7 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
     pendingPikachuRef.current = null;
     setPendingPikachu(null);
     setPikachuQuery('');
+    setShowManualPikachu(false);
     setShowAllPendingCards(false);
   };
 
@@ -931,7 +946,7 @@ Não invente IDs e não estime preços.
 
       // Segunda leitura independente: nenhuma lista de IDs ou imagens de
       // referência é fornecida ao modelo, para não induzir a transcrição.
-      const verifyPikachu = async (): Promise<PokemonCardItem | undefined> => {
+      const verifyPikachu = async (visualGuess?: PokemonCardItem): Promise<PokemonCardItem | undefined> => {
         const detailCanvas = document.createElement('canvas');
         // A região inferior central inclui o ataque e a numeração quando a carta está no guia.
         const x = Math.round(canvas.width * 0.13), y = Math.round(canvas.height * 0.40);
@@ -953,12 +968,23 @@ Não invente IDs e não estime preços.
         if (session !== scanSessionRef.current) return;
         const confirmed = resolvePikachuReading(candidates, reading);
         if (!confirmed) {
-          const pending = { dataUrl, reading };
+          const suggestion = suggestPikachuReading(candidates, reading, visualGuess);
+          // Após confirmar manualmente uma carta, o mesmo ataque/número no
+          // quadro seguinte não deve abrir a confirmação de novo. Uma cópia
+          // adicional continua disponível no botão explícito de outra cópia.
+          if (boosterMode && suggestion && suggestion.reason !== 'visual' && lastBoosterCardIdRef.current === suggestion.card.id) {
+            setStatusMsg(tr('Já registrada. Mostre a próxima carta ou confirme outra cópia.', 'Already recorded. Show the next card or confirm another copy.'));
+            return;
+          }
+          const pending: PendingPikachu = { dataUrl, reading, suggestion: suggestion ? { cardId: suggestion.card.id, reason: suggestion.reason } : undefined };
           pendingPikachuRef.current = pending;
           setPendingPikachu(pending);
           setPikachuQuery('');
+          setShowManualPikachu(!suggestion);
           setShowAllPendingCards(false);
-          setStatusMsg(tr('Pikachu não confirmado. Escolha a versão correta ou aproxime a carta e tente de novo.', 'Pikachu not confirmed. Choose the correct version or move it closer and retry.'));
+          setStatusMsg(suggestion
+            ? tr('Confira a sugestão. Toque em OK para salvar ou corrija o número.', 'Review the suggestion. Tap OK to save or correct the number.')
+            : tr('Pikachu não confirmado. Escolha a versão correta ou aproxime a carta e tente de novo.', 'Pikachu not confirmed. Choose the correct version or move it closer and retry.'));
         }
         return confirmed;
       };
@@ -968,7 +994,7 @@ Não invente IDs e não estime preços.
       const proposedPikachu = candidates.some(c => isRegularPikachu(c) && (c.id === parsed.cardId || (Array.isArray(parsed.candidateIds) && parsed.candidateIds.includes(c.id))));
       if (proposedPikachu || printedPikachuNumber(parsed.observedNumber) !== null ||
           (typeof parsed.observedName === 'string' && normalizeCardText(parsed.observedName) === 'pikachu' && (!firstCard || !firstCard.cardNumber.startsWith('C ')))) {
-        const confirmed = await verifyPikachu();
+        const confirmed = await verifyPikachu(parsed.matched && (parsed.confidence ?? 0) >= 0.65 ? firstCard : undefined);
         if (confirmed && session === scanSessionRef.current) await registerMatchedCard(confirmed, dataUrl, session);
         return;
       }
@@ -991,7 +1017,7 @@ Não invente IDs e não estime preços.
       }
       const matchedCard = candidates.find((card) => card.id === parsed.cardId);
       if (matchedCard && isRegularPikachu(matchedCard)) {
-        const confirmed = await verifyPikachu();
+        const confirmed = await verifyPikachu(parsed.matched && (parsed.confidence ?? 0) >= 0.65 ? matchedCard : undefined);
         if (confirmed && session === scanSessionRef.current) await registerMatchedCard(confirmed, dataUrl, session);
         return;
       }
@@ -1238,19 +1264,19 @@ Não invente IDs e não estime preços.
             </View>
           )}
 
-          {pendingPikachu && (
+          {pendingPikachu && showManualPikachu && (
             <View style={styles.creatorPanel} nativeID="pending-pikachu-picker">
-              <Text style={styles.sectionTitle}>{tr('Confirme a versão do Pikachu', 'Confirm the Pikachu version')}</Text>
-              <Text style={styles.fieldHint}>{tr('Número ou ataque não confirmado. Nada foi salvo para esta captura.', 'Number or attack not confirmed. Nothing was saved for this capture.')}</Text>
+              <Text style={styles.sectionTitle}>{tr('Escolha a carta correta', 'Choose the correct card')}</Text>
+              <Text style={styles.fieldHint}>{tr('Nada foi salvo para esta captura. Busque pelo número ou pelo ataque.', 'Nothing was saved for this capture. Search by number or attack.')}</Text>
               <Text style={styles.historyLine}>{tr('Leitura:', 'Reading:')} {pendingPikachu.reading.number || '—'} · {(Array.isArray(pendingPikachu.reading.attacks) ? pendingPikachu.reading.attacks.filter(a => typeof a === 'string').join(' / ') : '') || '—'}</Text>
               <TextInput style={styles.creatorInput} accessibilityLabel={tr('Buscar Pikachu', 'Search Pikachu')} placeholder={tr('Número ou ataque (ex.: 051)', 'Number or attack (e.g. 051)')} placeholderTextColor="#8894A7" value={pikachuQuery} onChangeText={setPikachuQuery} />
               <TouchableOpacity style={styles.scopeToggle} onPress={() => { setShowAllPendingCards(!showAllPendingCards); setPikachuQuery(''); }}>
                 <Text style={styles.scopeText}>{showAllPendingCards ? tr('Mostrar só Pikachu', 'Show only Pikachu') : tr('Não é Pikachu? Buscar outra carta', 'Not Pikachu? Search another card')}</Text>
               </TouchableOpacity>
               <CardChoiceList choices={cards.filter(card => (showAllPendingCards || normalizeCardText(card.namePt).includes('pikachu')) && matchesSearch(card, pikachuQuery))} onChoose={card => void choosePendingPikachu(card)} disabled={isScanning} language={language} />
-              <TouchableOpacity style={styles.scopeToggle} onPress={() => { dismissPikachu(); setStatusMsg(tr('Mostre a carta mais perto, com o número legível.', 'Show the card closer with the number visible.')); }}>
-                <Text style={styles.scopeText}>{tr('Tentar novamente / ignorar captura', 'Retry / skip capture')}</Text>
-              </TouchableOpacity>
+              {suggestedPikachu && <TouchableOpacity style={styles.scopeToggle} onPress={() => setShowManualPikachu(false)}>
+                <Text style={styles.scopeText}>{tr('Voltar à sugestão', 'Back to suggestion')}</Text>
+              </TouchableOpacity>}
             </View>
           )}
 
@@ -1451,7 +1477,39 @@ Não invente IDs e não estime preços.
           {storageNotice && !isRecording && <Text style={styles.errorText}>{storageNotice}</Text>}
           </ScrollView>
 
-          {pendingPikachu && <TouchableOpacity style={styles.scopeToggle} onPress={() => { if (Platform.OS === 'web') document.getElementById('pending-pikachu-picker')?.scrollIntoView({ block: 'start' }); }}><Text style={styles.scopeText}>{tr('Pikachu pendente · ver opções', 'Pikachu pending · view options')}</Text></TouchableOpacity>}
+          {pendingPikachu && (
+            <View style={styles.pendingConfirmation}>
+              <Text style={styles.sectionTitle}>{tr('Confirme a versão do Pikachu', 'Confirm the Pikachu version')}</Text>
+              {suggestedPikachu ? (
+                <>
+                  <View style={styles.suggestionRow}>
+                    <Image source={{ uri: suggestedPikachu.referenceImageUrl || suggestedPikachu.imageUrl }} style={styles.choiceImage} resizeMode="contain" />
+                    <View style={{ flex: 1, gap: 3 }}>
+                      <Text style={styles.suggestionName}>{cardDisplayName(suggestedPikachu, language)}</Text>
+                      <Text style={styles.fieldHint}>{pendingPikachu.suggestion?.reason === 'attack' ? tr('Sugestão pelo ataque lido', 'Suggested from the attack read') : pendingPikachu.suggestion?.reason === 'number' ? tr('Sugestão pelo número lido', 'Suggested from the number read') : tr('Sugestão visual · confira antes de salvar', 'Visual suggestion · check before saving')}</Text>
+                      <Text style={styles.suggestionPrice}>{formatMoney(suggestedPikachu.priceUsd * (language === 'pt' ? usdToBrlRate : 1), language)}</Text>
+                    </View>
+                  </View>
+                  <View style={styles.suggestionRow}>
+                    <TouchableOpacity accessibilityRole="button" accessibilityLabel={tr('OK, confirmar carta', 'OK, confirm card')} disabled={isScanning} style={styles.confirmSuggestionBtn} onPress={() => void choosePendingPikachu(suggestedPikachu)}>
+                      <Text style={styles.confirmSuggestionText}>OK</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity accessibilityRole="button" style={styles.correctSuggestionBtn} onPress={openManualPikachu}>
+                      <Text style={styles.scopeText}>{tr('Corrigir número', 'Correct number')}</Text>
+                    </TouchableOpacity>
+                  </View>
+                </>
+              ) : (
+                <>
+                  <Text style={styles.fieldHint}>{tr('Leitura inconclusiva. Nenhuma carta foi salva.', 'Inconclusive reading. No card was saved.')}</Text>
+                  <TouchableOpacity style={styles.scopeToggle} onPress={openManualPikachu}><Text style={styles.scopeText}>{tr('Pikachu pendente · ver opções', 'Pikachu pending · view options')}</Text></TouchableOpacity>
+                </>
+              )}
+              <TouchableOpacity onPress={() => { dismissPikachu(); setStatusMsg(tr('Mostre a próxima carta ou tente aproximar a carta atual.', 'Show the next card or move the current card closer.')); }}>
+                <Text style={[styles.fieldHint, { textAlign: 'center' }]}>{tr('Tentar novamente / ignorar captura', 'Retry / skip capture')}</Text>
+              </TouchableOpacity>
+            </View>
+          )}
           {isStarting && <Text style={styles.statusText}>{tr('Iniciando a gravação… Autorize o microfone se o navegador solicitar.', 'Starting recording… Allow microphone access if prompted.')}</Text>}
           {audioNotice && <Text style={styles.errorText}>{audioNotice}</Text>}
           <View style={styles.actions}>
@@ -1559,6 +1617,13 @@ const styles = StyleSheet.create({
   positive: { color: '#4ADE80' },
   negative: { color: '#FCA5A5' },
   balanceLine: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginVertical: 10 },
+  pendingConfirmation: { backgroundColor: '#1B2638', borderColor: '#475569', borderWidth: 1, borderRadius: 10, padding: 10, gap: 7, marginTop: 8 },
+  suggestionRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  suggestionName: { color: '#FACC15', fontWeight: '700', fontSize: 13, lineHeight: 17 },
+  suggestionPrice: { color: '#4ADE80', fontWeight: '700', fontSize: 13 },
+  confirmSuggestionBtn: { flex: 1, minHeight: 42, backgroundColor: '#15803D', padding: 10, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+  confirmSuggestionText: { color: '#FFFFFF', fontWeight: '800', fontSize: 15 },
+  correctSuggestionBtn: { flex: 1, minHeight: 42, backgroundColor: '#1E3A5F', borderWidth: 1, borderColor: '#64748B', padding: 10, borderRadius: 8, justifyContent: 'center' },
   choicePanel: { gap: 8, borderWidth: 1, borderColor: '#475569', backgroundColor: '#0F172A', borderRadius: 8, padding: 10, marginVertical: 6 },
   choiceList: { maxHeight: 245, marginVertical: 6 },
   choiceRow: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingVertical: 6, borderBottomWidth: 1, borderColor: '#334155' },
