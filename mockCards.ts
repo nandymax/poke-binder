@@ -310,6 +310,10 @@ const OFFICIAL_30TH_ENTRIES: OfficialEntry[] = [
   { code: '014', namePt: 'Energia Básica', priceBrl: 0.50 },
   { code: '015', namePt: 'Energia Básica', priceBrl: 0.50 },
   { code: '016', namePt: 'Energia Básica', priceBrl: 0.50 },
+
+  // 6. Promocionais de 30 anos (ao final para preservar os IDs existentes).
+  // Ditto MEP 106: Zukan/MYPCards, PT, atualizado em 23/12/2026.
+  { code: 'MEP 106', namePt: 'Ditto', priceBrl: 29.90 },
 ];
 
 const OFFICIAL_PITCH_BLACK_ENTRIES: OfficialEntry[] = [
@@ -1354,6 +1358,7 @@ const THIRTY_YEARS_CARDS: PokemonCardItem[] = OFFICIAL_30TH_ENTRIES.map((item, i
   const rawName = String(item.namePt);
   const displayCode = item.code;
   const isClassic = item.code.startsWith('C ');
+  const isPromo = item.code.startsWith('MEP ');
   const isEnergy = item.namePt === 'Energia Básica';
 
   return {
@@ -1361,7 +1366,7 @@ const THIRTY_YEARS_CARDS: PokemonCardItem[] = OFFICIAL_30TH_ENTRIES.map((item, i
     setId: '30th-celebration-ptbr',
     albumSlot: slot,
     cardCode: displayCode,
-    cardNumber: isClassic ? displayCode : isEnergy ? `${displayCode} (Energia)` : `${displayCode}/128`,
+    cardNumber: isClassic || isPromo ? displayCode : isEnergy ? `${displayCode} (Energia)` : `${displayCode}/128`,
     namePt: rawName,
     nameEn: rawName,
     imageUrl: createCardArtUri(

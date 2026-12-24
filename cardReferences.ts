@@ -4,7 +4,7 @@ import { PokemonCardItem } from './types';
 export const REFERENCE_BUCKET = 'card-references';
 
 // Fallback da série /128 para buckets públicos que não permitem LIST.
-// As Clássicas são adicionadas pela listagem dinâmica, somente quando a imagem existir.
+// Clássicas e promocionais são adicionadas pela listagem dinâmica, somente quando a imagem existir.
 const FALLBACK_FILES = Array.from({ length: 158 }, (_, i) =>
   `${String(i + 1).padStart(3, '0')}-128.png`
 );
@@ -18,6 +18,11 @@ function referenceKey(value: string): string | null {
   // Arquivos na raiz: C-058.png, C-106B.png (o sufixo distingue as variantes).
   const classic = normalized.match(/^C[- ]+(\d{1,3})([A-Z]?)(?:\.(?:png|jpe?g|webp))?$/i);
   if (classic) return `C ${Number(classic[1])}${classic[2].toUpperCase()}`;
+
+  // Promocionais comemorativas MEP: código "MEP 106", arquivo "MEP-106.png".
+  // A chave não se confunde com 106/128 nem com C 106.
+  const promo = normalized.match(/^MEP[- ]+(\d{1,3})(?:\.(?:png|jpe?g|webp))?$/i);
+  if (promo) return `MEP ${promo[1].padStart(3, '0')}`;
   return null;
 }
 
@@ -64,7 +69,7 @@ export function applyDefaultReferenceImages(
 ): PokemonCardItem[] {
   const publicRoot = getPublicReferenceUrl('');
   return cardList.map((card) => {
-    // A série /128 e as Clássicas têm chaves independentes.
+    // A série /128, as Clássicas e as Promocionais MEP têm chaves independentes.
     // Energias e outras expansões continuam fora do mapeamento.
     if (card.setId !== '30th-celebration-ptbr') return card;
     const existing = card.referenceImageUrl;
