@@ -14,6 +14,10 @@ export interface BoosterCardValue {
   price: number;
 }
 
+export interface BoosterHistoryEntry extends BoosterCardValue {
+  uid: string;
+}
+
 export interface BoosterSummary {
   id: string;
   finishedAt: string;
@@ -26,6 +30,8 @@ export interface BoosterSummary {
   totalCents: number;
   costCents: number | null;
   bestCard: { namePt: string; nameEn: string; number: string; valueCents: number } | null;
+  // Registros anteriores a esta versão não contêm a lista de cartas.
+  entries?: BoosterHistoryEntry[];
 }
 
 export const DEFAULT_BOOSTER_PREFERENCES: BoosterPreferences = {
@@ -82,16 +88,21 @@ export function parseCostCents(input: string, currency: Currency): number | null
 }
 
 export function createBoosterSummary(
-  entries: readonly BoosterCardValue[],
-  options: Omit<BoosterSummary, 'cardCount' | 'uniqueCount' | 'rareCount' | 'totalCents' | 'bestCard'>,
+  entries: readonly BoosterHistoryEntry[],
+  options: Omit<BoosterSummary, 'cardCount' | 'uniqueCount' | 'rareCount' | 'totalCents' | 'bestCard' | 'entries'>,
 ): BoosterSummary {
   const best = entries.reduce<BoosterCardValue | null>((winner, entry) => !winner || entry.price > winner.price ? entry : winner, null);
   return {
     ...options,
+    // Guarda apenas metadados e valores, não as fotos/base64 nem o vídeo.
+    entries: entries.map(({ uid, card, price }) => ({
+      uid, price: Math.round(price * 100) / 100,
+      card: { id: card.id, setId: card.setId, cardNumber: card.cardNumber, namePt: card.namePt, nameEn: card.nameEn },
+    })),
     cardCount: entries.length,
     uniqueCount: new Set(entries.map(entry => entry.card.id)).size,
     rareCount: entries.filter(entry => isSpecialCard(entry.card)).length,
-    totalCents: Math.round(entries.reduce((total, entry) => total + entry.price, 0) * 100),
+    totalCents: entries.reduce((total, entry) => total + Math.round(entry.price * 100), 0),
     bestCard: best ? {
       namePt: best.card.namePt, nameEn: best.card.nameEn, number: best.card.cardNumber,
       valueCents: Math.round(best.price * 100),
@@ -153,6 +164,18 @@ export function loadBoosterHistory(userId: string): BoosterSummary[] {
       (item.costCents === null || integer(item.costCents)) &&
       (item.bestCard === null || (item.bestCard && typeof item.bestCard.namePt === 'string' &&
         typeof item.bestCard.nameEn === 'string' && typeof item.bestCard.number === 'string' && integer(item.bestCard.valueCents)));
+  }).map(item => {
+    const entries = item.entries;
+    // Migração conservadora: preserva o resumo legado e não inventa cartas.
+    if (!Array.isArray(entries) || entries.length !== item.cardCount ||
+        new Set(entries.map(e => e?.uid)).size !== entries.length ||
+        !entries.every(e => e && typeof e.uid === 'string' && e.card &&
+          ['id', 'setId', 'cardNumber', 'namePt', 'nameEn'].every(k => typeof (e.card as unknown as Record<string, unknown>)[k] === 'string') &&
+          Number.isFinite(e.price) && e.price >= 0)) {
+      const { entries: _entries, ...legacy } = item;
+      return legacy;
+    }
+    return item;
   });
 }
 export function saveBoosterHistory(userId: string, history: BoosterSummary[]): boolean {

@@ -90,47 +90,41 @@ export async function fetchUserBinderCards(
   return (data ?? []) as CloudBinderCardRow[];
 }
 
-export async function upsertCardInCloud(params: {
-  userId: string;
-  card: PokemonCardItem;
-}): Promise<void> {
-  const { userId, card } = params;
+function cardCloudRow(userId: string, card: PokemonCardItem) {
   const isSurprise = card.id.startsWith('surprise-');
   const referenceImageUrl = card.referenceImageUrl ?? null;
+  return {
+    user_id: userId,
+    card_id: card.id,
+    is_surprise: isSurprise,
+    surprise_data: isSurprise
+      ? {
+          id: card.id, setId: card.setId, albumSlot: card.albumSlot,
+          cardCode: card.cardCode, cardNumber: card.cardNumber,
+          namePt: card.namePt, nameEn: card.nameEn, priceUsd: card.priceUsd,
+          owned: card.owned, quantity: card.quantity, imageUrl: card.imageUrl,
+          ...(referenceImageUrl ? { referenceImageUrl } : {}),
+        }
+      : { owned: card.owned, quantity: card.quantity, ...(referenceImageUrl ? { referenceImageUrl } : {}) },
+    captured_image_uri: card.imageUrl || null,
+  };
+}
 
+export async function upsertCardInCloud(params: { userId: string; card: PokemonCardItem }): Promise<void> {
   const { error } = await supabase.from('user_binder_cards').upsert(
-    {
-      user_id: userId,
-      card_id: card.id,
-      is_surprise: isSurprise,
-      surprise_data: isSurprise
-        ? {
-            id: card.id,
-            setId: card.setId,
-            albumSlot: card.albumSlot,
-            cardCode: card.cardCode,
-            cardNumber: card.cardNumber,
-            namePt: card.namePt,
-            nameEn: card.nameEn,
-            priceUsd: card.priceUsd,
-            owned: card.owned,
-            quantity: card.quantity,
-            imageUrl: card.imageUrl,
-            ...(referenceImageUrl ? { referenceImageUrl } : {}),
-          }
-        : {
-            owned: card.owned,
-            quantity: card.quantity,
-            ...(referenceImageUrl ? { referenceImageUrl } : {}),
-          },
-      captured_image_uri: card.imageUrl || null,
-    },
-    { onConflict: 'user_id,card_id' }
+    cardCloudRow(params.userId, params.card), { onConflict: 'user_id,card_id' }
   );
+  if (error) throw error;
+}
 
-  if (error) {
-    throw error;
-  }
+// Uma única operação SQL para substituir uma cópia. Se uma das linhas falhar,
+// o Supabase não grava a outra isoladamente. Mantém quantidade zero explícita.
+export async function upsertCardsInCloud(params: { userId: string; cards: PokemonCardItem[] }): Promise<void> {
+  if (!params.cards.length) return;
+  const { error } = await supabase.from('user_binder_cards').upsert(
+    params.cards.map(card => cardCloudRow(params.userId, card)), { onConflict: 'user_id,card_id' }
+  );
+  if (error) throw error;
 }
 
 export async function saveCardReferenceInCloud(params: {

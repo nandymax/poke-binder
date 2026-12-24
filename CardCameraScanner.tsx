@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Modal,
+  Image,
   Platform,
   ScrollView,
   StyleSheet,
@@ -16,8 +17,9 @@ import {
   aggregateBoosters, coverCrop, createBoosterSummary, drawBoosterOverlay,
   isSpecialCard, loadBoosterHistory, loadBoosterPreferences, parseCostCents,
   RARE_CELEBRATION_MS, saveBoosterHistory, saveBoosterPreferences, videoDimensions,
-  type BoosterPreferences, type BoosterSummary,
+  type BoosterPreferences, type BoosterSummary, type BoosterHistoryEntry,
 } from './boosterTools';
+import { cardDisplayName, isRegularPikachu, normalizeCardText, pikachuAttacks, printedPikachuNumber, resolvePikachuReading, type PikachuReading } from './pikachuCards';
 
 export interface CameraMatchResult {
   matched: boolean;
@@ -60,10 +62,14 @@ interface CardCameraScannerProps {
   initialBoosterMode?: boolean;
   onClose: () => void;
   onCardMatched: (card: PokemonCardItem, capturedDataUrl: string, keepScannerOpen?: boolean) => Promise<CardSaveResult>;
+  onCardCorrected: (oldId: string, replacementId: string | null) => Promise<CardSaveResult>;
 }
 
 const MAX_REFERENCE_IMAGES_PER_SCAN = 12;
-const MAX_CAPTURE_WIDTH = 900;
+const MAX_CAPTURE_WIDTH = 1280;
+// Called only from media callbacks, event handlers and scan tasks, never JSX.
+const eventTime = () => Date.now();
+const eventId = () => Math.random().toString(36).slice(2);
 
 const getGeminiApiKey = (): string | undefined => {
   if (typeof process !== 'undefined' && process.env) {
@@ -133,6 +139,24 @@ async function urlToInlinePart(url: string): Promise<InlineImagePart | null> {
   }
 }
 
+function CardChoiceList({ choices, onChoose, disabled = false, language }: {
+  choices: PokemonCardItem[]; onChoose: (card: PokemonCardItem) => void; disabled?: boolean; language: Language;
+}) {
+  const tr = (pt: string, en: string) => language === 'pt' ? pt : en;
+  return (
+    <ScrollView style={styles.choiceList} nestedScrollEnabled keyboardShouldPersistTaps="handled">
+      {choices.slice(0, 40).map(card => (
+        <TouchableOpacity key={card.id} disabled={disabled} accessibilityRole="button" accessibilityLabel={cardDisplayName(card, language)} style={styles.choiceRow} onPress={() => onChoose(card)}>
+          <Image source={{ uri: card.referenceImageUrl || card.imageUrl }} style={styles.choiceImage} resizeMode="contain" />
+          <Text style={[styles.historyLine, { flex: 1 }]}>{cardDisplayName(card, language)}</Text>
+        </TouchableOpacity>
+      ))}
+      {choices.length === 0 && <Text style={styles.fieldHint}>{tr('Nenhuma carta encontrada.', 'No cards found.')}</Text>}
+      {choices.length > 40 && <Text style={styles.fieldHint}>{tr('Digite o número ou o nome para reduzir os resultados.', 'Enter the number or name to narrow results.')}</Text>}
+    </ScrollView>
+  );
+}
+
 export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
   visible,
   userId,
@@ -143,6 +167,7 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
   initialBoosterMode = false,
   onClose,
   onCardMatched,
+  onCardCorrected,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -162,6 +187,21 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
   const [costInput, setCostInput] = useState('');
   const [showSettings, setShowSettings] = useState(true);
   const [showHistory, setShowHistory] = useState(false);
+  const [showAllHistory, setShowAllHistory] = useState(false);
+  const [confirmHistoryDelete, setConfirmHistoryDelete] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingCost, setEditingCost] = useState('');
+  const [editingUid, setEditingUid] = useState<string | null>(null);
+  const [editingQuery, setEditingQuery] = useState('');
+  const [confirmEntryDelete, setConfirmEntryDelete] = useState(false);
+  const [adjustAlbum, setAdjustAlbum] = useState(true);
+  const [editBusy, setEditBusy] = useState(false);
+  const editBusyRef = useRef(false);
+  const [editNotice, setEditNotice] = useState<string | null>(null);
+  const pendingPikachuRef = useRef<{ dataUrl: string; reading: PikachuReading } | null>(null);
+  const [pendingPikachu, setPendingPikachu] = useState<{ dataUrl: string; reading: PikachuReading } | null>(null);
+  const [pikachuQuery, setPikachuQuery] = useState('');
+  const [showAllPendingCards, setShowAllPendingCards] = useState(false);
   const [isFinalizing, setIsFinalizing] = useState(false);
   const [isStarting, setIsStarting] = useState(false);
   const [microphoneActive, setMicrophoneActive] = useState(false);
@@ -190,7 +230,7 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
   const celebrateCard = () => {
     if (!recordingOptsRef.current?.prefs.celebrateRare) return;
     if (rareTimerRef.current !== null) clearTimeout(rareTimerRef.current);
-    rareStartedAtRef.current = Date.now();
+    rareStartedAtRef.current = eventTime();
     setRareActive(true);
     rareTimerRef.current = setTimeout(clearRareCelebration, RARE_CELEBRATION_MS);
   };
@@ -224,7 +264,7 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
         ? `TOTAL BOOSTER (${boosterItems.length}): ${formatMoney(boosterTotal, language)}`
         : `BOOSTER TOTAL (${boosterItems.length}): ${formatMoney(boosterTotal, language)}`,
       currentText: lastMatchedEntry
-        ? `${langPt ? 'Atual' : 'Current'}: ${langPt ? lastMatchedEntry.card.namePt : lastMatchedEntry.card.nameEn} - ${formatMoney(lastMatchedEntry.price, language)}`
+        ? `${langPt ? 'Atual' : 'Current'}: ${cardDisplayName(lastMatchedEntry.card, language)} - ${formatMoney(lastMatchedEntry.price, language)}`
         : '',
     };
   }, [boosterItems, boosterTotal, lastMatchedEntry, language]);
@@ -234,6 +274,121 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [searchAllSets, setSearchAllSets] = useState(false);
 
+  const updateHistory = (next: BoosterSummary[]) => {
+    setHistory(next);
+    const saved = saveBoosterHistory(userId, next);
+    if (!saved) setStorageNotice(tr('O histórico foi atualizado nesta tela, mas não pôde ser salvo no navegador.', 'History was updated on screen but could not be saved in this browser.'));
+    else setStorageNotice(null);
+    return saved;
+  };
+
+  useEffect(() => {
+    if (!editingId || Platform.OS !== 'web') return;
+    const frame = requestAnimationFrame(() => document.getElementById('booster-history-editor')?.scrollIntoView({ block: 'start' }));
+    return () => cancelAnimationFrame(frame);
+  }, [editingId]);
+
+  const editingSummary = history.find(item => item.id === editingId);
+  const editingEntry = editingSummary?.entries?.find(entry => entry.uid === editingUid);
+  const matchesSearch = (card: PokemonCardItem, query: string) => {
+    const normalized = normalizeCardText(query);
+    return !normalized || normalizeCardText(cardDisplayName(card, language)).includes(normalized) ||
+      normalizeCardText(card.cardNumber).includes(normalized) || normalizeCardText(card.namePt).includes(normalized);
+  };
+
+
+  const selectHistory = (item: BoosterSummary) => {
+    setEditingId(item.id);
+    setEditingUid(null);
+    setEditingCost(item.costCents === null ? '' : (item.costCents / 100).toFixed(2).replace(item.currency === 'BRL' ? '.' : ',', item.currency === 'BRL' ? ',' : '.'));
+    setAdjustAlbum(true);
+    setConfirmHistoryDelete(null);
+    setConfirmEntryDelete(false);
+    setEditNotice(null);
+    setShowHistory(true);
+  };
+
+  const updateFinished = (updated: BoosterSummary | null) => {
+    setFinishedSummary(updated);
+    setStatusMsg(updated ? tr(
+      `Abertura atualizada: ${updated.cardCount} cartas • Total: ${formatCents(updated.totalCents, updated.currency, language)}`,
+      `Opening updated: ${updated.cardCount} cards • Total: ${formatCents(updated.totalCents, updated.currency, language)}`
+    ) : null);
+    if (updated?.entries) {
+      const next = updated.entries.flatMap(entry => {
+        const card = cards.find(c => c.id === entry.card.id);
+        return card ? [{ ...entry, card }] : [];
+      });
+      boosterItemsRef.current = next;
+      setBoosterItems(next);
+      setLastMatchedEntry(next.at(-1) ?? null);
+    } else {
+      boosterItemsRef.current = [];
+      setBoosterItems([]);
+      setLastMatchedEntry(null);
+    }
+  };
+
+  const replaceHistoryItem = (updated: BoosterSummary) => {
+    const saved = updateHistory(history.map(item => item.id === updated.id ? updated : item));
+    if (finishedSummary?.id === updated.id) updateFinished(updated);
+    return saved;
+  };
+
+  const saveEditedCost = () => {
+    if (!editingSummary || editBusyRef.current) return;
+    const costCents = parseCostCents(editingCost, editingSummary.currency);
+    if (editingCost.trim() && costCents === null) {
+      setEditNotice(tr('Informe um preço válido ou deixe em branco.', 'Enter a valid price or leave it blank.'));
+      return;
+    }
+    const saved = replaceHistoryItem({ ...editingSummary, costCents });
+    setEditNotice(saved ? tr('Preço pago atualizado.', 'Purchase price updated.') : tr('Preço atualizado na tela, mas não salvo no navegador.', 'Cost updated on screen but not saved in browser.'));
+  };
+
+  const applyEntryCorrection = async (replacement: PokemonCardItem | null) => {
+    if (!editingSummary?.entries || !editingEntry || editBusyRef.current) return;
+    if (replacement?.id === editingEntry.card.id) { setEditingUid(null); return; }
+    editBusyRef.current = true;
+    setEditBusy(true);
+    setEditNotice(null);
+    try {
+      if (adjustAlbum) {
+        const result = await onCardCorrected(editingEntry.card.id, replacement?.id ?? null);
+        if (!result.cloud) {
+          setEditNotice(result.error || tr('Não foi possível atualizar o álbum. Nenhuma alteração no histórico foi aplicada.', 'Could not update binder. History was not changed.'));
+          return;
+        }
+      }
+      const entries: BoosterHistoryEntry[] = editingSummary.entries.flatMap(entry => entry.uid !== editingEntry.uid ? [entry] :
+        replacement ? [{ uid: entry.uid, card: replacement, price: Math.round(replacement.priceUsd * (editingSummary.currency === 'BRL' ? usdToBrlRate : 1) * 100) / 100 }] : []);
+      const updated = createBoosterSummary(entries, {
+        id: editingSummary.id, finishedAt: editingSummary.finishedAt, durationSeconds: editingSummary.durationSeconds,
+        format: editingSummary.format, currency: editingSummary.currency, costCents: editingSummary.costCents,
+      });
+      const saved = replaceHistoryItem(updated);
+      setEditingUid(null);
+      setConfirmEntryDelete(false);
+      setEditNotice(!saved ? tr('Correção aplicada, mas o navegador não conseguiu guardar o histórico.', 'Correction applied, but browser could not store history.') :
+        adjustAlbum ? tr('Histórico e álbum corrigidos.', 'History and binder corrected.') : tr('Histórico corrigido. O álbum não foi alterado.', 'History corrected. Binder unchanged.'));
+    } catch (err: any) {
+      setEditNotice(err?.message || tr('Não foi possível aplicar a correção.', 'Could not apply correction.'));
+    } finally {
+      editBusyRef.current = false;
+      setEditBusy(false);
+    }
+  };
+
+  const deleteHistory = (id: string) => {
+    if (editBusyRef.current) return;
+    const next = id === '*' ? [] : history.filter(item => item.id !== id);
+    updateHistory(next);
+    if (id === '*' || finishedSummary?.id === id) updateFinished(null);
+    if (id === '*' || editingId === id) { setEditingId(null); setEditingUid(null); }
+    setConfirmHistoryDelete(null);
+    setEditNotice(null);
+  };
+
   const downloadRecordedVideo = (recorder: MediaRecorder, chunks: BlobPart[]) => {
     if (chunks.length === 0) return;
     const mimeType = recorder?.mimeType || 'video/webm';
@@ -242,7 +397,7 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `booster-${activeSetId || 'set'}-${Date.now()}.${ext}`;
+    a.download = `booster-${activeSetId || 'set'}-${eventTime()}.${ext}`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 5000);
   };
@@ -299,7 +454,7 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
   };
 
   const startRecording = async () => {
-    if (Platform.OS !== 'web' || pendingStartRef.current || isRecording || isFinalizing || mediaRecorderRef.current) return;
+    if (Platform.OS !== 'web' || pendingPikachuRef.current || editBusyRef.current || pendingStartRef.current || isRecording || isFinalizing || mediaRecorderRef.current) return;
     if (invalidCost) {
       setErrorMsg(tr('Informe um preço válido ou deixe o campo vazio.', 'Enter a valid price or leave it empty.'));
       return;
@@ -354,7 +509,7 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
         setAudioNotice(tr('Nenhum microfone disponível. Conecte um microfone ou desative o áudio e tente novamente.', 'No microphone is available. Connect one or turn off audio and try again.'));
         return;
       }
-      const opts = { prefs: { ...preferences, watermark: preferences.watermark.trim() }, startedAt: Date.now(), costCents: inputCostCents, currency, id: `${Date.now()}-${Math.random().toString(36).slice(2)}` };
+      const opts = { prefs: { ...preferences, watermark: preferences.watermark.trim() }, startedAt: eventTime(), costCents: inputCostCents, currency, id: `${eventTime()}-${eventId()}` };
       const dimensions = videoDimensions(opts.prefs.format);
       recCanvas.width = dimensions.width;
       recCanvas.height = dimensions.height;
@@ -375,6 +530,9 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
       setBoosterItems([]);
       setLastMatchedEntry(null);
       setFinishedSummary(null);
+      setEditingId(null);
+      setEditingUid(null);
+      setConfirmHistoryDelete(null);
       lastBoosterCardIdRef.current = null;
       recordingOptsRef.current = opts;
 
@@ -387,7 +545,7 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
           ...boosterOverlayRef.current,
           watermark: opts.prefs.watermark,
           rareText: tr('CARTA RARA!', 'RARE CARD!'),
-          rareElapsedMs: rareStartedAtRef.current === null ? null : Date.now() - rareStartedAtRef.current,
+          rareElapsedMs: rareStartedAtRef.current === null ? null : eventTime() - rareStartedAtRef.current,
         });
         recordRafRef.current = requestAnimationFrame(renderOverlayFrame);
       };
@@ -459,20 +617,17 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
 
   const handleFinishBooster = () => {
     const opts = recordingOptsRef.current;
-    if (!opts || !mediaRecorderRef.current || scanningRef.current) return;
+    if (!opts || !mediaRecorderRef.current || scanningRef.current || pendingPikachuRef.current || editBusyRef.current) return;
     const summary = createBoosterSummary(boosterItemsRef.current, {
       id: opts.id, finishedAt: new Date().toISOString(),
-      durationSeconds: Math.max(0, Math.round((Date.now() - opts.startedAt) / 1000)),
+      durationSeconds: Math.max(0, Math.round((eventTime() - opts.startedAt) / 1000)),
       currency: opts.currency, format: opts.prefs.format, costCents: opts.costCents,
     });
     recordingOptsRef.current = null;
     const stopped = stopRecording(true);
     setFinishedSummary(summary);
     const nextHistory = [summary, ...history.filter(item => item.id !== summary.id)];
-    setHistory(nextHistory);
-    if (!saveBoosterHistory(userId, nextHistory)) {
-      setStorageNotice(tr('As estatísticas estão visíveis, mas não puderam ser guardadas no navegador.', 'Statistics are visible but could not be saved in this browser.'));
-    }
+    updateHistory(nextHistory);
     setStatusMsg(stopped
       ? tr(`Booster finalizado! ${summary.cardCount} cartas • Total: ${formatMoney(summary.totalCents / 100, language)}`, `Booster finished! ${summary.cardCount} cards • Total: ${formatMoney(summary.totalCents / 100, language)}`)
       : tr('Booster registrado; não foi possível concluir o vídeo.', 'Booster recorded; the video could not be finalized.'));
@@ -482,6 +637,8 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
     pendingStartRef.current = null;
     setIsStarting(false);
     setAudioNotice(null);
+    pendingPikachuRef.current = null;
+    setPendingPikachu(null);
     stopRecording(false);
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((track) => track.stop());
@@ -539,6 +696,11 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
       setLastMatchedEntry(null);
       setFinishedSummary(null);
       setShowHistory(false);
+      setShowAllHistory(false);
+      setEditingId(null);
+      setEditingUid(null);
+      setConfirmHistoryDelete(null);
+      setEditNotice(null);
       setCostInput('');
       recordingOptsRef.current = null;
       setBoosterMode(false);
@@ -610,8 +772,67 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
     };
   }, [visible, language, initialBoosterMode]);
 
+  const registerMatchedCard = async (matchedCard: PokemonCardItem, dataUrl: string, session: number) => {
+    if (session !== scanSessionRef.current) return;
+    const unitPrice = Math.round(matchedCard.priceUsd * (language === 'pt' ? usdToBrlRate : 1) * 100) / 100;
+
+    setStatusMsg(
+      language === 'pt'
+        ? `Identificada: ${cardDisplayName(matchedCard, language)} • ${formatMoney(unitPrice, language)}`
+        : `Matched: ${cardDisplayName(matchedCard, language)} • ${formatMoney(unitPrice, language)}`
+    );
+
+    if (boosterMode) {
+      if (lastBoosterCardIdRef.current === matchedCard.id) {
+        setStatusMsg(language === 'pt' ? 'Já registrada. Mostre a próxima carta ou confirme outra cópia.' : 'Already recorded. Show the next card or confirm another copy.');
+        return;
+      }
+
+      const newEntry: BoosterEntry = {
+        uid: `${matchedCard.id}-${eventTime()}-${eventId().slice(0, 4)}`,
+        card: matchedCard,
+        price: unitPrice,
+      };
+      setLastMatchedEntry(newEntry);
+
+      boosterItemsRef.current = [...boosterItemsRef.current, newEntry];
+      setBoosterItems(boosterItemsRef.current);
+      if (isSpecialCard(matchedCard)) celebrateCard();
+      lastBoosterCardIdRef.current = matchedCard.id;
+      // Mesmo salvamento do scanner avulso, sem fechar a câmera.
+      const result = await onCardMatchedRef.current(matchedCard, dataUrl, true);
+      if (session !== scanSessionRef.current) return;
+      setStatusMsg(language === 'pt'
+        ? (result.cloud ? 'Carta salva no álbum e no Supabase.' : result.local ? 'Carta salva neste dispositivo; falha de sincronização.' : 'Carta registrada no álbum aberto, mas não persistida.')
+        : (result.cloud ? 'Card saved to binder and cloud.' : result.local ? 'Card saved locally; cloud sync failed.' : 'Card added to open binder, but not persisted.'));
+      if (!result.cloud) setErrorMsg(result.error ?? (language === 'pt' ? 'Não foi possível confirmar o salvamento no Supabase.' : 'Cloud save could not be confirmed.'));
+    } else {
+      await onCardMatchedRef.current(matchedCard, dataUrl);
+    }
+  };
+
+  const dismissPikachu = () => {
+    pendingPikachuRef.current = null;
+    setPendingPikachu(null);
+    setPikachuQuery('');
+    setShowAllPendingCards(false);
+  };
+
+  const choosePendingPikachu = async (card: PokemonCardItem) => {
+    const pending = pendingPikachuRef.current;
+    if (!pending || scanningRef.current) return;
+    scanningRef.current = true;
+    setIsScanning(true);
+    dismissPikachu();
+    try {
+      await registerMatchedCard(card, pending.dataUrl, scanSessionRef.current);
+    } catch (err: any) {
+      setErrorMsg(err?.message ?? tr('Não foi possível salvar a carta.', 'Could not save the card.'));
+    } finally { scanningRef.current = false; setIsScanning(false); }
+  };
+
   const handleScanCard = async () => {
-    if (Platform.OS !== 'web' || scanningRef.current) return;
+    if (Platform.OS !== 'web' || scanningRef.current || pendingPikachuRef.current || editBusyRef.current) return;
 
     const apiKey = getGeminiApiKey();
     if (!apiKey) {
@@ -658,7 +879,7 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
       }
 
       ctx.drawImage(video, crop.x, crop.y, crop.width, crop.height, 0, 0, canvas.width, canvas.height);
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.93);
       const cleanBase64 = dataUrl.replace(/^data:image\/\w+;base64,/, '');
 
       const candidates = searchAllSets
@@ -668,10 +889,10 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
       // Toda a coleção entra na primeira identificação. As referências visuais
       // são selecionadas pela provável carta/variações, e não pelas primeiras posições do álbum.
       const ai = new GoogleGenAI({ apiKey });
-      type Match = { matched?: boolean; cardId?: string; confidence?: number; candidateIds?: string[]; reason?: string };
+      type Match = { matched?: boolean; cardId?: string; confidence?: number; candidateIds?: string[]; observedName?: string; observedNumber?: string; reason?: string };
       const capture: InlineImagePart = { inlineData: { mimeType: 'image/jpeg', data: cleanBase64 } };
       const describe = (card: PokemonCardItem) =>
-        `id="${card.id}" | coleção="${card.setId}" | número="${card.cardNumber}" | nome="${card.namePt}" | inglês="${card.nameEn}"`;
+        `id="${card.id}" | coleção="${card.setId}" | número="${card.cardNumber}" | nome="${card.namePt}" | inglês="${card.nameEn}"${pikachuAttacks(card).length ? ` | ataques="${pikachuAttacks(card).join(' / ')}"` : ''}`;
       const recognize = async (list: PokemonCardItem[], refs: { card: PokemonCardItem; part: InlineImagePart }[] = []): Promise<Match> => {
         const legend = refs.map((entry, i) => `Imagem ${i + 2}: ${describe(entry.card)}`).join('\n');
         const response = await ai.models.generateContent({
@@ -679,6 +900,8 @@ export const CardCameraScanner: React.FC<CardCameraScannerProps> = ({
           contents: [capture, ...refs.map((entry) => entry.part), `
 Identifique a carta Pokémon TCG na primeira imagem (captura). Leia nome, número completo,
 tipo e arte. Confirme a versão exata, incluindo coleção Clássica, energias e cartas repetidas.
+Primeiro transcreva observedName e observedNumber (somente o que está legível NA CAPTURA; vazio se incerto).
+Pikachu tem 30 ilustrações de 023/128 a 052/128; não escolha só pelo nome ou pela cor. Leia número e ataque.
 ${refs.length ? 'Compare visualmente com estas referências:\n' + legend : ''}
 Escolha exclusivamente entre os IDs deste cadastro:
 ${list.map(describe).join('\n')}
@@ -696,6 +919,8 @@ Não invente IDs e não estime preços.
                 confidence: { type: Type.NUMBER },
                 candidateIds: { type: Type.ARRAY, items: { type: Type.STRING } },
                 reason: { type: Type.STRING },
+                observedName: { type: Type.STRING },
+                observedNumber: { type: Type.STRING },
               },
               required: ['matched', 'confidence'],
             },
@@ -704,8 +929,49 @@ Não invente IDs e não estime preços.
         return parseJsonSafe<Match>(response.text, { matched: false });
       };
 
+      // Segunda leitura independente: nenhuma lista de IDs ou imagens de
+      // referência é fornecida ao modelo, para não induzir a transcrição.
+      const verifyPikachu = async (): Promise<PokemonCardItem | undefined> => {
+        const detailCanvas = document.createElement('canvas');
+        // A região inferior central inclui o ataque e a numeração quando a carta está no guia.
+        const x = Math.round(canvas.width * 0.13), y = Math.round(canvas.height * 0.40);
+        detailCanvas.width = Math.max(1, canvas.width - x * 2);
+        detailCanvas.height = Math.max(1, canvas.height - y);
+        detailCanvas.getContext('2d')?.drawImage(canvas, x, y, detailCanvas.width, detailCanvas.height, 0, 0, detailCanvas.width, detailCanvas.height);
+        const detail: InlineImagePart = { inlineData: { mimeType: 'image/jpeg', data: detailCanvas.toDataURL('image/jpeg', 0.95).split(',')[1] } };
+        const reply = await ai.models.generateContent({
+          model: 'gemini-3.5-flash-lite',
+          contents: [capture, detail, 'TRANSCRIÇÃO INDEPENDENTE, não classificação: as duas imagens mostram a mesma carta (segunda é recorte). Transcreva literalmente o nome impresso, o número completo incluindo /128 e apenas os nomes dos ataques impressos em português. Não use memória do catálogo, não deduza dígitos nem traduza. Se número ou ataque estiver borrado, devolva vazio. numberReadable=true somente se TODOS os dígitos do número e denominador estiverem legíveis. Não invente.'],
+          config: { responseMimeType: 'application/json', responseSchema: {
+            type: Type.OBJECT, properties: {
+              name: { type: Type.STRING }, number: { type: Type.STRING },
+              attacks: { type: Type.ARRAY, items: { type: Type.STRING } }, numberReadable: { type: Type.BOOLEAN },
+            }, required: ['name', 'number', 'attacks', 'numberReadable'],
+          } },
+        });
+        const reading = parseJsonSafe<PikachuReading | null>(reply.text, {}) ?? {};
+        if (session !== scanSessionRef.current) return;
+        const confirmed = resolvePikachuReading(candidates, reading);
+        if (!confirmed) {
+          const pending = { dataUrl, reading };
+          pendingPikachuRef.current = pending;
+          setPendingPikachu(pending);
+          setPikachuQuery('');
+          setShowAllPendingCards(false);
+          setStatusMsg(tr('Pikachu não confirmado. Escolha a versão correta ou aproxime a carta e tente de novo.', 'Pikachu not confirmed. Choose the correct version or move it closer and retry.'));
+        }
+        return confirmed;
+      };
+
       let parsed = await recognize(candidates);
       const firstCard = candidates.find((card) => card.id === parsed.cardId);
+      const proposedPikachu = candidates.some(c => isRegularPikachu(c) && (c.id === parsed.cardId || (Array.isArray(parsed.candidateIds) && parsed.candidateIds.includes(c.id))));
+      if (proposedPikachu || printedPikachuNumber(parsed.observedNumber) !== null ||
+          (typeof parsed.observedName === 'string' && normalizeCardText(parsed.observedName) === 'pikachu' && (!firstCard || !firstCard.cardNumber.startsWith('C ')))) {
+        const confirmed = await verifyPikachu();
+        if (confirmed && session === scanSessionRef.current) await registerMatchedCard(confirmed, dataUrl, session);
+        return;
+      }
       const proposedIds = new Set([parsed.cardId, ...(Array.isArray(parsed.candidateIds) ? parsed.candidateIds : [])]);
       const focused = candidates.filter((card) => proposedIds.has(card.id));
       if (firstCard) {
@@ -724,45 +990,16 @@ Não invente IDs e não estime preços.
         if (!shortlist.some((card) => card.id === parsed.cardId)) parsed = { matched: false };
       }
       const matchedCard = candidates.find((card) => card.id === parsed.cardId);
+      if (matchedCard && isRegularPikachu(matchedCard)) {
+        const confirmed = await verifyPikachu();
+        if (confirmed && session === scanSessionRef.current) await registerMatchedCard(confirmed, dataUrl, session);
+        return;
+      }
       const isConfidentEnough = typeof parsed.confidence === 'number' && parsed.confidence >= 0.65;
 
       if (session !== scanSessionRef.current) return;
       if (parsed.matched && matchedCard && isConfidentEnough) {
-        const unitPrice = matchedCard.priceUsd * (language === 'pt' ? usdToBrlRate : 1);
-
-        setStatusMsg(
-          language === 'pt'
-            ? `Identificada: ${matchedCard.namePt} (${matchedCard.cardNumber}) • ${formatMoney(unitPrice, language)}`
-            : `Matched: ${matchedCard.nameEn} (${matchedCard.cardNumber}) • ${formatMoney(unitPrice, language)}`
-        );
-
-        if (boosterMode) {
-          if (lastBoosterCardIdRef.current === matchedCard.id) {
-            setStatusMsg(language === 'pt' ? 'Já registrada. Mostre a próxima carta ou confirme outra cópia.' : 'Already recorded. Show the next card or confirm another copy.');
-            return;
-          }
-
-          const newEntry: BoosterEntry = {
-            uid: `${matchedCard.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            card: matchedCard,
-            price: unitPrice,
-          };
-          setLastMatchedEntry(newEntry);
-
-          boosterItemsRef.current = [...boosterItemsRef.current, newEntry];
-          setBoosterItems(boosterItemsRef.current);
-          if (isSpecialCard(matchedCard)) celebrateCard();
-          lastBoosterCardIdRef.current = matchedCard.id;
-          // Mesmo salvamento do scanner avulso, sem fechar a câmera.
-          const result = await onCardMatchedRef.current(matchedCard, dataUrl, true);
-          if (session !== scanSessionRef.current) return;
-          setStatusMsg(language === 'pt'
-            ? (result.cloud ? 'Carta salva no álbum e no Supabase.' : result.local ? 'Carta salva neste dispositivo; falha de sincronização.' : 'Carta registrada no álbum aberto, mas não persistida.')
-            : (result.cloud ? 'Card saved to binder and cloud.' : result.local ? 'Card saved locally; cloud sync failed.' : 'Card added to open binder, but not persisted.'));
-          if (!result.cloud) setErrorMsg(result.error ?? (language === 'pt' ? 'Não foi possível confirmar o salvamento no Supabase.' : 'Cloud save could not be confirmed.'));
-        } else {
-          await onCardMatchedRef.current(matchedCard, dataUrl);
-        }
+        await registerMatchedCard(matchedCard, dataUrl, session);
       } else {
         setStatusMsg(language === 'pt' ? 'Carta não identificada com segurança. Mostre o número e a imagem.' : 'Card not confidently identified. Show its number and artwork.');
       }
@@ -780,7 +1017,7 @@ Não invente IDs e não estime preços.
   };
 
   useEffect(() => {
-    if (!visible || !boosterMode || !isRecording) return;
+    if (!visible || !boosterMode || !isRecording || pendingPikachu) return;
 
     const timer = setInterval(() => {
       if (!isScanning) {
@@ -789,14 +1026,14 @@ Não invente IDs e não estime preços.
     }, 3500);
 
     return () => clearInterval(timer);
-  }, [visible, boosterMode, isRecording, isScanning]);
+  }, [visible, boosterMode, isRecording, isScanning, pendingPikachu]);
 
   return (
     <Modal
       visible={visible}
       transparent
       animationType="fade"
-      onRequestClose={() => { if (!isScanning && !isRecording && !isFinalizing) onClose(); }}
+      onRequestClose={() => { if (!isScanning && !isRecording && !isFinalizing && !editBusy) onClose(); }}
     >
       <View style={styles.backdrop}>
         <View style={styles.modalCard}>
@@ -810,7 +1047,7 @@ Não invente IDs e não estime preços.
                 ? 'Reconhecer Carta pela Câmera'
                 : 'Scan Card by Image'}
             </Text>
-            <TouchableOpacity style={styles.closeBtn} disabled={isScanning || isRecording || isFinalizing} onPress={onClose}>
+            <TouchableOpacity style={styles.closeBtn} disabled={isScanning || isRecording || isFinalizing || editBusy} onPress={onClose}>
               <Text style={styles.closeText}>✕</Text>
             </TouchableOpacity>
           </View>
@@ -819,7 +1056,7 @@ Não invente IDs e não estime preços.
           <View style={styles.topControlsRow}>
             <TouchableOpacity
               style={styles.scopeToggle}
-              disabled={isScanning || isRecording || isFinalizing || isStarting}
+              disabled={isScanning || isRecording || isFinalizing || isStarting || editBusy || Boolean(pendingPikachu)}
               onPress={() => setSearchAllSets((prev) => !prev)}
             >
               <Text style={styles.scopeText}>
@@ -838,7 +1075,7 @@ Não invente IDs e não estime preços.
                 styles.boosterToggle,
                 boosterMode && styles.boosterToggleActive,
               ]}
-              disabled={isRecording || isScanning || isFinalizing || isStarting}
+              disabled={isRecording || isScanning || isFinalizing || isStarting || editBusy || Boolean(pendingPikachu)}
               onPress={() => {
                 if (isRecording || isScanning || isFinalizing || pendingStartRef.current) return;
                 const next = !boosterMode;
@@ -946,14 +1183,7 @@ Não invente IDs e não estime preços.
                 </Text>
                 {lastMatchedEntry && (
                   <Text style={styles.boosterTopCurrent}>
-                    {`${language === 'pt' ? 'Atual' : 'Current'}: ${
-                      language === 'pt'
-                        ? lastMatchedEntry.card.namePt
-                        : lastMatchedEntry.card.nameEn
-                    } - ${formatMoney(
-                      lastMatchedEntry.price,
-                      language
-                    )}`}
+                    {`${language === 'pt' ? 'Atual' : 'Current'}: ${cardDisplayName(lastMatchedEntry.card, language)} - ${formatMoney(lastMatchedEntry.price, language)}`}
                   </Text>
                 )}
               </View>
@@ -993,7 +1223,7 @@ Não invente IDs e não estime preços.
               <TouchableOpacity
                 style={styles.scopeToggle}
                 onPress={handleToggleCamera}
-                disabled={isScanning || isRecording || isFinalizing || isStarting}
+                disabled={isScanning || isRecording || isFinalizing || isStarting || editBusy || Boolean(pendingPikachu)}
               >
                 <Text style={styles.scopeText}>
                   {language === 'pt'
@@ -1008,6 +1238,22 @@ Não invente IDs e não estime preços.
             </View>
           )}
 
+          {pendingPikachu && (
+            <View style={styles.creatorPanel} nativeID="pending-pikachu-picker">
+              <Text style={styles.sectionTitle}>{tr('Confirme a versão do Pikachu', 'Confirm the Pikachu version')}</Text>
+              <Text style={styles.fieldHint}>{tr('Número ou ataque não confirmado. Nada foi salvo para esta captura.', 'Number or attack not confirmed. Nothing was saved for this capture.')}</Text>
+              <Text style={styles.historyLine}>{tr('Leitura:', 'Reading:')} {pendingPikachu.reading.number || '—'} · {(Array.isArray(pendingPikachu.reading.attacks) ? pendingPikachu.reading.attacks.filter(a => typeof a === 'string').join(' / ') : '') || '—'}</Text>
+              <TextInput style={styles.creatorInput} accessibilityLabel={tr('Buscar Pikachu', 'Search Pikachu')} placeholder={tr('Número ou ataque (ex.: 051)', 'Number or attack (e.g. 051)')} placeholderTextColor="#8894A7" value={pikachuQuery} onChangeText={setPikachuQuery} />
+              <TouchableOpacity style={styles.scopeToggle} onPress={() => { setShowAllPendingCards(!showAllPendingCards); setPikachuQuery(''); }}>
+                <Text style={styles.scopeText}>{showAllPendingCards ? tr('Mostrar só Pikachu', 'Show only Pikachu') : tr('Não é Pikachu? Buscar outra carta', 'Not Pikachu? Search another card')}</Text>
+              </TouchableOpacity>
+              <CardChoiceList choices={cards.filter(card => (showAllPendingCards || normalizeCardText(card.namePt).includes('pikachu')) && matchesSearch(card, pikachuQuery))} onChoose={card => void choosePendingPikachu(card)} disabled={isScanning} language={language} />
+              <TouchableOpacity style={styles.scopeToggle} onPress={() => { dismissPikachu(); setStatusMsg(tr('Mostre a carta mais perto, com o número legível.', 'Show the card closer with the number visible.')); }}>
+                <Text style={styles.scopeText}>{tr('Tentar novamente / ignorar captura', 'Retry / skip capture')}</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
           {boosterMode && !isRecording && boosterItems.length > 0 && (
             <View style={styles.boosterPanel}>
               <View style={styles.boosterStatsRow}>
@@ -1017,11 +1263,7 @@ Não invente IDs e não estime preços.
                   </Text>
                   <Text style={styles.statValue} numberOfLines={1}>
                     {lastMatchedEntry
-                      ? `${
-                          language === 'pt'
-                            ? lastMatchedEntry.card.namePt
-                            : lastMatchedEntry.card.nameEn
-                        } (${formatMoney(lastMatchedEntry.price, language)})`
+                      ? `${cardDisplayName(lastMatchedEntry.card, language)} (${formatMoney(lastMatchedEntry.price, language)})`
                       : '—'}
                   </Text>
                 </View>
@@ -1044,8 +1286,7 @@ Não invente IDs e não estime preços.
                     <View key={entry.uid} style={styles.boosterItemRow}>
                       <Text style={styles.boosterItemText} numberOfLines={1}>
                         {idx + 1}.{' '}
-                        {language === 'pt' ? entry.card.namePt : entry.card.nameEn}{' '}
-                        ({entry.card.cardNumber})
+                        {cardDisplayName(entry.card, language)}
                       </Text>
                       <Text style={styles.boosterItemPrice}>
                         {formatMoney(entry.price, language)}
@@ -1080,11 +1321,14 @@ Não invente IDs e não estime preços.
               )}
               <Text style={styles.fieldHint}>{tr('Valores do catálogo, não são valores de venda garantidos.', 'Catalog values, not guaranteed sale prices.')}</Text>
               <Text style={styles.historyLine}>{finishedSummary.cardCount} {tr('cartas', 'cards')} · {finishedSummary.uniqueCount} {tr('distintas', 'unique')} · {finishedSummary.rareCount} {tr('especiais', 'special')}</Text>
-              {finishedSummary.bestCard && <Text style={styles.bestCard}>{tr('Carta de maior valor:', 'Highest-value card:')} {language === 'pt' ? finishedSummary.bestCard.namePt : finishedSummary.bestCard.nameEn} · {formatCents(finishedSummary.bestCard.valueCents, finishedSummary.currency, language)}</Text>}
+              <TouchableOpacity style={styles.scopeToggle} disabled={editBusy} onPress={() => selectHistory(finishedSummary)}>
+                <Text style={styles.scopeText}>{tr('Editar esta abertura', 'Edit this opening')}</Text>
+              </TouchableOpacity>
+              {finishedSummary.bestCard && <Text style={styles.bestCard}>{tr('Carta de maior valor:', 'Highest-value card:')} {cardDisplayName({ ...finishedSummary.bestCard, cardNumber: finishedSummary.bestCard.number, setId: '30th-celebration-ptbr' }, language)} · {formatCents(finishedSummary.bestCard.valueCents, finishedSummary.currency, language)}</Text>}
             </View>
           )}
 
-          {boosterMode && !isRecording && !isFinalizing && (
+          {boosterMode && !isRecording && !isFinalizing && !isStarting && (
             <View style={styles.creatorPanel}>
               <TouchableOpacity accessibilityRole="button" style={styles.sectionToggle} onPress={() => setShowHistory(value => !value)}>
                 <Text style={styles.sectionTitle}>{tr('Estatísticas e histórico', 'Statistics & history')} ({stats.boosterCount})</Text>
@@ -1109,19 +1353,33 @@ Não invente IDs e não estime preços.
                       <View style={styles.summaryTile}><Text style={styles.fieldHint}>{tr('Diferença estimada', 'Estimated difference')} ({stats.pricedCount})</Text><Text style={[styles.summaryNumber, stats.balanceCents >= 0 ? styles.positive : styles.negative]}>{stats.balanceCents >= 0 ? '+' : ''}{formatCents(stats.balanceCents, currency, language)}</Text></View>
                     </View>
                   )}
-                  {stats.bestCard && <Text style={styles.bestCard}>{tr('Melhor carta:', 'Best card:')} {language === 'pt' ? stats.bestCard.namePt : stats.bestCard.nameEn} · {formatCents(stats.bestCard.valueCents, currency, language)}</Text>}
+                  {stats.bestCard && <Text style={styles.bestCard}>{tr('Melhor carta:', 'Best card:')} {cardDisplayName({ ...stats.bestCard, cardNumber: stats.bestCard.number, setId: '30th-celebration-ptbr' }, language)} · {formatCents(stats.bestCard.valueCents, currency, language)}</Text>}
                   {history.length > 0 ? (
                     <View style={styles.historyEntries}>
-                      <Text style={styles.fieldLabel}>{tr('Últimas aberturas', 'Recent openings')}</Text>
-                      {history.slice(0, 10).map(item => (
+                      <Text style={styles.fieldLabel}>{tr('Aberturas registradas', 'Recorded openings')}</Text>
+                      {(showAllHistory ? history : history.slice(0, 10)).map(item => (
                         <View key={item.id} style={styles.historyEntry}>
                           <View style={{ flex: 1 }}>
                             <Text style={styles.historyLine}>{new Date(item.finishedAt).toLocaleString(language === 'pt' ? 'pt-BR' : 'en-US', { dateStyle: 'short', timeStyle: 'short' })}</Text>
                             <Text style={styles.fieldHint}>{item.cardCount} {tr('cartas', 'cards')} · {item.rareCount} {tr('especiais', 'special')} · {item.format === 'vertical' ? '9:16' : '16:9'}</Text>
+                            <Text style={[styles.summaryNumber, styles.positive]}>{formatCents(item.totalCents, item.currency, language)}</Text>
                           </View>
-                          <Text style={[styles.summaryNumber, styles.positive]}>{formatCents(item.totalCents, item.currency, language)}</Text>
+                          <View style={{ gap: 5 }}>
+                            <TouchableOpacity style={styles.scopeToggle} disabled={editBusy} onPress={() => selectHistory(item)}><Text style={styles.scopeText}>{tr('Editar', 'Edit')}</Text></TouchableOpacity>
+                            <TouchableOpacity style={styles.scopeToggle} disabled={editBusy} onPress={() => setConfirmHistoryDelete(item.id)}><Text style={styles.scopeText}>{tr('Excluir', 'Delete')}</Text></TouchableOpacity>
+                          </View>
                         </View>
                       ))}
+                      {history.length > 10 && <TouchableOpacity style={styles.scopeToggle} onPress={() => setShowAllHistory(!showAllHistory)}><Text style={styles.scopeText}>{showAllHistory ? tr('Mostrar últimas 10', 'Show latest 10') : tr('Ver todas as aberturas', 'View all openings')}</Text></TouchableOpacity>}
+                      <TouchableOpacity style={styles.deleteButton} disabled={editBusy} onPress={() => setConfirmHistoryDelete('*')}><Text style={styles.scopeText}>{tr('Resetar histórico', 'Reset history')}</Text></TouchableOpacity>
+                      {confirmHistoryDelete !== null && (
+                        <View style={styles.choicePanel}>
+                          <Text style={styles.historyLine}>{confirmHistoryDelete === '*' ? tr('Apagar todo o histórico deste navegador?', 'Delete all history in this browser?') : tr('Excluir esta abertura do histórico?', 'Delete this opening from history?')}</Text>
+                          <Text style={styles.fieldHint}>{tr('O álbum e os vídeos baixados não serão alterados.', 'The binder and downloaded videos will not be changed.')}</Text>
+                          <TouchableOpacity style={styles.deleteButton} disabled={editBusy} onPress={() => deleteHistory(confirmHistoryDelete)}><Text style={styles.scopeText}>{tr('Confirmar exclusão', 'Confirm deletion')}</Text></TouchableOpacity>
+                          <TouchableOpacity style={styles.scopeToggle} onPress={() => setConfirmHistoryDelete(null)}><Text style={styles.scopeText}>{tr('Cancelar exclusão', 'Cancel deletion')}</Text></TouchableOpacity>
+                        </View>
+                      )}
                     </View>
                   ) : <Text style={styles.fieldHint}>{tr('Finalize seu primeiro booster para começar o histórico.', 'Finish your first booster to begin the history.')}</Text>}
                 </View>
@@ -1129,10 +1387,56 @@ Não invente IDs e não estime preços.
             </View>
           )}
 
+          {boosterMode && !isRecording && !isFinalizing && editingSummary && (
+            <View style={styles.creatorPanel} nativeID="booster-history-editor">
+              <Text style={styles.sectionTitle}>{tr('Editar abertura', 'Edit opening')}</Text>
+              <Text style={styles.fieldHint}>{new Date(editingSummary.finishedAt).toLocaleString(language === 'pt' ? 'pt-BR' : 'en-US')} · {formatCents(editingSummary.totalCents, editingSummary.currency, language)}</Text>
+              <Text style={styles.fieldLabel}>{tr('Preço pago', 'Purchase price')} ({editingSummary.currency})</Text>
+              <TextInput style={styles.creatorInput} accessibilityLabel={tr('Editar preço pago', 'Edit purchase price')} editable={!editBusy} keyboardType="decimal-pad" value={editingCost} onChangeText={setEditingCost} placeholder="0,00" placeholderTextColor="#8894A7" />
+              <TouchableOpacity style={styles.scopeToggle} disabled={editBusy} onPress={saveEditedCost}><Text style={styles.scopeText}>{tr('Salvar preço pago', 'Save purchase price')}</Text></TouchableOpacity>
+              {editingSummary.entries ? (
+                <>
+                  <Text style={styles.fieldLabel}>{tr('Cartas desta abertura', 'Cards in this opening')}</Text>
+                  {editingSummary.entries.map((entry, idx) => (
+                    <View key={entry.uid} style={styles.historyEntry}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.historyLine}>{idx + 1}. {cardDisplayName(entry.card, language)}</Text>
+                        <Text style={styles.fieldHint}>{formatCents(Math.round(entry.price * 100), editingSummary.currency, language)}</Text>
+                      </View>
+                      <TouchableOpacity style={styles.scopeToggle} disabled={editBusy} accessibilityLabel={tr(`Corrigir carta ${idx + 1}`, `Correct card ${idx + 1}`)} onPress={() => { setEditingUid(entry.uid); setEditingQuery(isRegularPikachu(entry.card) ? 'Pikachu' : ''); setAdjustAlbum(true); setConfirmEntryDelete(false); setEditNotice(null); }}><Text style={styles.scopeText}>{tr('Corrigir', 'Correct')}</Text></TouchableOpacity>
+                    </View>
+                  ))}
+                  {!editingSummary.entries.length && <Text style={styles.fieldHint}>{tr('Nenhuma carta nesta abertura.', 'No cards in this opening.')}</Text>}
+                  {editingEntry && (
+                    <View style={styles.choicePanel}>
+                      <Text style={styles.fieldLabel}>{tr('Substituir:', 'Replace:')} {cardDisplayName(editingEntry.card, language)}</Text>
+                      <TouchableOpacity accessibilityRole="switch" accessibilityLabel={tr('Atualizar álbum também', 'Update binder too')} aria-checked={adjustAlbum} accessibilityState={{ checked: adjustAlbum }} style={styles.switchRow} disabled={editBusy} onPress={() => setAdjustAlbum(!adjustAlbum)}>
+                        <View style={{ flex: 1 }}><Text style={styles.formatTitle}>{tr('Atualizar álbum também', 'Update binder too')}</Text><Text style={styles.fieldHint}>{tr('Retira uma cópia da carta errada e adiciona uma da correta. Desative se já corrigiu o álbum manualmente.', 'Removes one wrong copy and adds the correct one. Disable if previously fixed manually.')}</Text></View>
+                        <View style={[styles.switchTrack, adjustAlbum && styles.switchOn]}><View style={[styles.switchThumb, adjustAlbum && styles.switchThumbOn]} /></View>
+                      </TouchableOpacity>
+                      <TextInput style={styles.creatorInput} accessibilityLabel={tr('Buscar carta correta', 'Search correct card')} placeholder={tr('Nome, número ou ataque', 'Name, number or attack')} placeholderTextColor="#8894A7" value={editingQuery} onChangeText={setEditingQuery} editable={!editBusy} />
+                      <CardChoiceList choices={cards.filter(c => c.id !== editingEntry.card.id && matchesSearch(c, editingQuery))} onChoose={card => void applyEntryCorrection(card)} disabled={editBusy} language={language} />
+                      <TouchableOpacity style={styles.deleteButton} disabled={editBusy} onPress={() => setConfirmEntryDelete(true)}><Text style={styles.scopeText}>{tr('Remover esta carta da abertura', 'Remove this card from opening')}</Text></TouchableOpacity>
+                      {confirmEntryDelete && <View style={styles.choicePanel}>
+                        <Text style={styles.fieldHint}>{adjustAlbum ? tr('Também será retirada uma cópia do álbum.', 'One copy will also be removed from the binder.') : tr('Somente o histórico será alterado.', 'Only history will change.')}</Text>
+                        <TouchableOpacity disabled={editBusy} style={styles.deleteButton} onPress={() => void applyEntryCorrection(null)}><Text style={styles.scopeText}>{tr('Confirmar remoção da carta', 'Confirm card removal')}</Text></TouchableOpacity>
+                      </View>}
+                      <TouchableOpacity disabled={editBusy} style={styles.scopeToggle} onPress={() => { setEditingUid(null); setConfirmEntryDelete(false); }}><Text style={styles.scopeText}>{tr('Cancelar correção', 'Cancel correction')}</Text></TouchableOpacity>
+                    </View>
+                  )}
+                </>
+              ) : <Text style={styles.fieldHint}>{tr('Abertura antiga: a versão anterior guardava só o resumo. Você pode editar o preço ou excluir o registro, mas não recuperar as cartas individuais.', 'Legacy opening: the previous version stored summaries only. You can edit cost or delete this entry, but individual cards cannot be recovered.')}</Text>}
+              {editBusy && <Text style={styles.statusText}>{tr('Atualizando…', 'Updating…')}</Text>}
+              {editNotice && <Text style={styles.statusText}>{editNotice}</Text>}
+              <TouchableOpacity style={styles.scopeToggle} disabled={editBusy} onPress={() => { setEditingId(null); setEditingUid(null); setEditNotice(null); }}><Text style={styles.scopeText}>{tr('Concluir edição do histórico', 'Finish history editing')}</Text></TouchableOpacity>
+              <Text style={styles.fieldHint}>{tr('A edição atualiza o histórico, não o vídeo já baixado.', 'Edits update history, not the already downloaded video.')}</Text>
+            </View>
+          )}
+
           {boosterMode && isRecording && lastMatchedEntry && (
             <TouchableOpacity
               style={styles.scopeToggle}
-              disabled={isScanning}
+              disabled={isScanning || Boolean(pendingPikachu)}
               onPress={() => {
                 lastBoosterCardIdRef.current = null;
                 void handleScanCard();
@@ -1147,13 +1451,14 @@ Não invente IDs e não estime preços.
           {storageNotice && !isRecording && <Text style={styles.errorText}>{storageNotice}</Text>}
           </ScrollView>
 
+          {pendingPikachu && <TouchableOpacity style={styles.scopeToggle} onPress={() => { if (Platform.OS === 'web') document.getElementById('pending-pikachu-picker')?.scrollIntoView({ block: 'start' }); }}><Text style={styles.scopeText}>{tr('Pikachu pendente · ver opções', 'Pikachu pending · view options')}</Text></TouchableOpacity>}
           {isStarting && <Text style={styles.statusText}>{tr('Iniciando a gravação… Autorize o microfone se o navegador solicitar.', 'Starting recording… Allow microphone access if prompted.')}</Text>}
           {audioNotice && <Text style={styles.errorText}>{audioNotice}</Text>}
           <View style={styles.actions}>
             {!boosterMode && (
               <TouchableOpacity
                 style={[styles.scanBtn, isScanning && styles.disabledBtn]}
-                disabled={isScanning}
+                disabled={isScanning || Boolean(pendingPikachu)}
                 onPress={() => void handleScanCard()}
               >
                 <Text style={styles.btnText}>
@@ -1171,7 +1476,7 @@ Não invente IDs e não estime preços.
             {boosterMode && (
               <TouchableOpacity
                 style={isRecording ? styles.stopBtn : styles.recBtn}
-                disabled={isScanning || isFinalizing || isStarting || (!isRecording && invalidCost)}
+                disabled={isScanning || isFinalizing || isStarting || editBusy || Boolean(pendingPikachu) || (!isRecording && invalidCost)}
                 onPress={() =>
                   isRecording ? handleFinishBooster() : void startRecording()
                 }
@@ -1188,7 +1493,7 @@ Não invente IDs e não estime preços.
               </TouchableOpacity>
             )}
 
-            <TouchableOpacity style={styles.cancelBtn} disabled={isScanning || isRecording || isFinalizing} onPress={onClose}>
+            <TouchableOpacity style={styles.cancelBtn} disabled={isScanning || isRecording || isFinalizing || editBusy} onPress={onClose}>
               <Text style={styles.btnText}>
                 {language === 'pt' ? 'Fechar' : 'Close'}
               </Text>
@@ -1254,6 +1559,11 @@ const styles = StyleSheet.create({
   positive: { color: '#4ADE80' },
   negative: { color: '#FCA5A5' },
   balanceLine: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginVertical: 10 },
+  choicePanel: { gap: 8, borderWidth: 1, borderColor: '#475569', backgroundColor: '#0F172A', borderRadius: 8, padding: 10, marginVertical: 6 },
+  choiceList: { maxHeight: 245, marginVertical: 6 },
+  choiceRow: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingVertical: 6, borderBottomWidth: 1, borderColor: '#334155' },
+  choiceImage: { width: 42, height: 58, borderRadius: 3 },
+  deleteButton: { backgroundColor: '#7F1D1D', borderColor: '#EF4444', borderWidth: 1, borderRadius: 8, padding: 9 },
   historyLine: { color: '#E2E8F0', fontSize: 12, fontWeight: '600', marginTop: 4 },
   bestCard: { color: '#FDE047', fontSize: 12, fontWeight: '600', marginTop: 6 },
   historyEntries: { gap: 6, marginTop: 8 },

@@ -19,6 +19,7 @@ import {
   fetchUserBinderCards,
   saveCardReferenceInCloud,
   upsertCardInCloud,
+  upsertCardsInCloud,
 } from './binderCloud';
 import {
   applyDefaultReferenceImages,
@@ -27,6 +28,7 @@ import {
 } from './cardReferences';
 import { BRL_RATE, CARD_SETS, INITIAL_CARDS } from './mockCards';
 import { BinderGrid } from './BinderGrid';
+import { cardDisplayName, pikachuAttacks, normalizeCardText } from './pikachuCards';
 import { RecordBinderModal } from './RecordBinderModal';
 import { CardCameraScanner } from './CardCameraScanner';
 import { CardSaveResult, Currency, Language, PokemonCardItem, SurpriseCardDraft } from './types';
@@ -400,7 +402,8 @@ export default function App() {
     return baseSetCards.filter((card) => {
       const nameMatch =
         card.namePt.toLowerCase().includes(query) ||
-        card.nameEn.toLowerCase().includes(query);
+        card.nameEn.toLowerCase().includes(query) ||
+        pikachuAttacks(card).some(attack => normalizeCardText(attack).includes(normalizeCardText(query)));
       const codeMatch =
         card.cardCode.toLowerCase().includes(query) ||
         card.cardNumber.toLowerCase().includes(query) ||
@@ -621,6 +624,44 @@ export default function App() {
       setIsCameraScannerOpen(false);
     }
     return saving;
+  };
+
+  const handleCorrectBoosterCard = async (oldId: string, replacementId: string | null): Promise<CardSaveResult> => {
+    const userId = currentUserIdRef.current;
+    if (!userId || isSyncing) return { local: false, cloud: false, error: 'Aguarde a sincronização do álbum e tente novamente.' };
+    if (oldId === replacementId) return { local: true, cloud: true };
+    const keys = [oldId, ...(replacementId ? [replacementId] : [])].map(id => `${userId}:${id}`);
+    // A correção aguarda salvamentos anteriores das duas cartas.
+    const previous = Promise.all(keys.map(key => (cloudQueueRef.current.get(key) ?? Promise.resolve()).catch(() => {})));
+    let result: CardSaveResult = { local: false, cloud: false };
+    const pending = previous.then(async () => {
+      if (currentUserIdRef.current !== userId) throw new Error('Sessão alterada.');
+      const old = cardsRef.current.find(c => c.id === oldId && isActiveCard(c));
+      const replacement = replacementId ? cardsRef.current.find(c => c.id === replacementId && isActiveCard(c)) : null;
+      if (!old || old.quantity < 1) throw new Error('A carta original já não tem cópias no álbum. Use a opção de corrigir somente o histórico.');
+      if (replacementId && !replacement) throw new Error('Carta de substituição não encontrada.');
+      const quantity = old.quantity - 1;
+      const originalArt = old.referenceImageUrl || CATALOG_WITH_REFS.find(c => c.id === old.id)?.imageUrl || old.imageUrl;
+      const changes = [{ ...old, quantity, owned: quantity > 0, imageUrl: originalArt }];
+      if (replacement) changes.push({ ...replacement, quantity: replacement.quantity + 1, owned: true, imageUrl: replacement.owned ? replacement.imageUrl : replacement.referenceImageUrl || replacement.imageUrl });
+      // Primeiro a atualização indivisível no servidor. Em falha, nenhuma edição do histórico é aplicada.
+      await upsertCardsInCloud({ userId, cards: changes });
+      if (currentUserIdRef.current !== userId) return;
+      const updates = new Map(changes.map(c => [c.id, c]));
+      const nextList = cardsRef.current.map(c => updates.get(c.id) ?? c);
+      changes.forEach(c => changedSinceSyncRef.current.set(c.id, ++revisionRef.current));
+      setCards(nextList);
+      const local = writeLocalCache(userId, nextList);
+      result = { cloud: true, local };
+      setCloudNotice(null);
+    });
+    keys.forEach(key => cloudQueueRef.current.set(key, pending));
+    try { await pending; return result; }
+    catch (err: any) {
+      return { local: false, cloud: false, error: err?.message || 'Não foi possível corrigir o álbum no Supabase.' };
+    } finally {
+      keys.forEach(key => { if (cloudQueueRef.current.get(key) === pending) cloudQueueRef.current.delete(key); });
+    }
   };
 
   const handleAddSurpriseCard = (draft: SurpriseCardDraft) => {
@@ -871,6 +912,7 @@ export default function App() {
         language={language}
         onClose={() => setIsCameraScannerOpen(false)}
         onCardMatched={handleCameraCardMatched}
+        onCardCorrected={handleCorrectBoosterCard}
       />
 
       <RecordBinderModal
@@ -959,9 +1001,7 @@ export default function App() {
             <View style={styles.modalCard}>
               <View style={styles.modalHeader}>
                 <Text style={styles.modalTitle} numberOfLines={1}>
-                  {language === 'pt'
-                    ? activeModalCard.namePt
-                    : activeModalCard.nameEn}
+                  {pikachuAttacks(activeModalCard).length ? cardDisplayName(activeModalCard, language) : language === 'pt' ? activeModalCard.namePt : activeModalCard.nameEn}
                 </Text>
                 <TouchableOpacity
                   style={styles.modalCloseBtn}

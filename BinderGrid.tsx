@@ -1,3 +1,4 @@
+import { pikachuAttacks } from './pikachuCards';
 import React from 'react';
 import {
   View,
@@ -111,6 +112,7 @@ export function BinderGrid({
               </Text>
 
               <Text style={styles.cardNumber}>{card.cardNumber}</Text>
+              {pikachuAttacks(card).length > 0 && <Text style={styles.cardNumber} numberOfLines={2}>{pikachuAttacks(card)[0]}</Text>}
               <Text style={styles.price}>{formatPrice(card.priceUsd)}</Text>
             </TouchableOpacity>
 
